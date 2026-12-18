@@ -2,7 +2,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from config.permissions import solo_admin
+from config.permissions import admin_o_empleado, solo_admin
 from config.session_Dependencia import get_db
 from models.categoria import Category
 from models.producto import Product, ProductIn, ProductOut, ProductUpdate, StockIn
@@ -37,7 +37,7 @@ def get_product(product_id: int, db: Session = Depends(get_db)):
     return product
 
 
-@router.post("", response_model=ProductOut, status_code=201, dependencies=[Depends(solo_admin)])
+@router.post("", response_model=ProductOut, status_code=201, dependencies=[Depends(admin_o_empleado)])
 def create_product(data: ProductIn, db: Session = Depends(get_db)):
     if not db.get(Category, data.category_id):
         raise HTTPException(422, "La categoría indicada no existe")

@@ -309,6 +309,20 @@ function orderItemsText(order) {
   return (order.items || []).map((item) => `${item.quantity} × ${escapeHtml(item.product_name)}`).join("<br>");
 }
 
+function receiptMarkup(order) {
+  return `<section class="receipt" aria-label="Comprobante de compra del pedido ${order.id}">
+    <div class="receipt-heading"><h4>Comprobante de compra</h4><span>Pedido #${order.id}</span></div>
+    <div class="receipt-details">
+      <div><span>Fecha de solicitud</span><strong>${dateTime(order.created_at)}</strong></div>
+      <div><span>Fecha de entrega</span><strong>${dateTime(order.delivered_at)}</strong></div>
+      <div><span>Repartidor</span><strong>${escapeHtml(order.courier?.full_name || "No asignado")}</strong></div>
+    </div>
+    <div class="table-wrap"><table><thead><tr><th>Producto</th><th>Cantidad</th><th>Precio unitario</th><th>Importe</th></tr></thead><tbody>
+      ${(order.items || []).map((item) => `<tr><td>${escapeHtml(item.product_name)}</td><td>${item.quantity}</td><td>${money(item.unit_price)}</td><td>${money(item.subtotal)}</td></tr>`).join("")}
+    </tbody><tfoot><tr><th colspan="3">Total</th><th>${money(order.total)}</th></tr></tfoot></table></div>
+  </section>`;
+}
+
 function orderCard(order, admin = false) {
   const canCancel = !admin && ["pendiente", "confirmado"].includes(order.status);
   const track = !admin && order.courier_id && ["preparando", "en_camino"].includes(order.status);
@@ -321,6 +335,7 @@ function orderCard(order, admin = false) {
       ${track ? `<button class="button secondary small-button" data-action="track-order" data-id="${order.id}">Ver seguimiento</button>` : ""}
       ${canCancel ? `<button class="button danger small-button" data-action="cancel-order" data-id="${order.id}">Cancelar</button>` : ""}
     </div></div>
+    ${!admin && order.status === "entregado" ? receiptMarkup(order) : ""}
     ${!admin && state.trackingOrderId === order.id ? trackingMarkup(order) : ""}
   </article>`;
 }
@@ -387,7 +402,7 @@ const adminItems = [
 // Componentes visuales reutilizados por el panel de administracion.
 function adminNav() {
   const items = state.user.role === "empleado"
-    ? adminItems.filter(([id]) => ["orders", "routes", "couriers", "locations"].includes(id))
+    ? adminItems.filter(([id]) => ["orders", "routes", "couriers", "locations", "products"].includes(id))
     : adminItems;
   return `<aside class="card side-nav"><div class="side-label">${state.user.role === "empleado" ? "Operación" : "Gestión de tienda"}</div>${items.map(([id, icon, label]) =>
     `<button class="nav-link ${state.adminTab === id ? "active" : ""}" data-action="admin-tab" data-tab="${id}"><span>${icon}</span>${label}</button>`
@@ -491,12 +506,13 @@ function routeTable() {
 
 function productTable() {
   if (!state.products.length) return `<div class="empty">No hay productos. Usa el formulario para crear el primero.</div>`;
-  return `<div class="table-wrap"><table><thead><tr><th>Producto</th><th>Precio</th><th>Stock</th><th>Estado</th><th>Acciones</th></tr></thead><tbody>
+  const canManage = state.user.role === "admin";
+  return `<div class="table-wrap"><table><thead><tr><th>Producto</th><th>Precio</th><th>Stock</th><th>Estado</th>${canManage ? "<th>Acciones</th>" : ""}</tr></thead><tbody>
     ${state.products.map((product) => `<tr><td><strong>${escapeHtml(product.name)}</strong><br><span class="muted">${escapeHtml(state.categories.find((c) => c.id === product.category_id)?.name || "—")}</span></td>
-      <td>${money(product.price)}</td><td><form class="table-actions" data-stock-form="${product.id}"><input aria-label="Stock" name="stock" type="number" min="0" max="1000000" value="${product.stock}" style="width:82px;min-height:34px"><button class="button secondary small-button" type="submit">Guardar</button></form></td>
+      <td>${money(product.price)}</td><td>${canManage ? `<form class="table-actions" data-stock-form="${product.id}"><input aria-label="Stock" name="stock" type="number" min="0" max="1000000" value="${product.stock}" style="width:82px;min-height:34px"><button class="button secondary small-button" type="submit">Guardar</button></form>` : product.stock}</td>
       <td>${product.is_active ? `<span class="badge entregado">Activo</span>` : `<span class="badge cancelado">Inactivo</span>`}</td>
-      <td><div class="table-actions"><button class="button secondary small-button" data-action="edit-product" data-id="${product.id}">Editar</button>
-        ${product.is_active ? `<button class="button danger small-button" data-action="deactivate-product" data-id="${product.id}">Desactivar</button>` : ""}</div></td>
+      ${canManage ? `<td><div class="table-actions"><button class="button secondary small-button" data-action="edit-product" data-id="${product.id}">Editar</button>
+        ${product.is_active ? `<button class="button danger small-button" data-action="deactivate-product" data-id="${product.id}">Desactivar</button>` : ""}</div></td>` : ""}
     </tr>`).join("")}
   </tbody></table></div>`;
 }
@@ -611,7 +627,8 @@ function adminPageContent() {
       ${panel("Cuentas registradas", `<div class="panel-body">${employeeTable()}</div>`)}`;
   }
   if (state.adminTab === "products") {
-    return `<div class="dashboard-title"><div><span class="eyebrow">Catálogo</span><h1>Productos</h1><p>Agrega productos, edita su información y actualiza existencias.</p></div></div>${panel("Agregar producto", productForm())}${panel("Catálogo actual", `<div class="panel-body">${productTable()}</div>`)}`;
+    const canManage = state.user.role === "admin";
+    return `<div class="dashboard-title"><div><span class="eyebrow">Catálogo</span><h1>Productos</h1><p>${canManage ? "Agrega productos, edita su información y actualiza existencias." : "Agrega productos nuevos y asígnales una categoría."}</p></div></div>${panel("Agregar producto", productForm())}${panel("Catálogo actual", `<div class="panel-body">${productTable()}</div>`)}`;
   }
   if (state.adminTab === "categories") {
     return `<div class="dashboard-title"><div><span class="eyebrow">Organización del catálogo</span><h1>Categorías</h1><p>Organiza los productos para que sean fáciles de encontrar.</p></div></div>${panel("Nueva categoría", `<form class="inline-form" id="category-form"><div class="form-field wide"><label>Nombre</label><input name="name" required minlength="2" maxlength="80" placeholder="Ej. Frutas y verduras"></div><div class="form-field wide"><label>Descripción</label><input name="description" maxlength="255" placeholder="Descripción opcional"></div><button class="button" type="submit">Crear categoría</button></form>`)}${panel("Categorías existentes", `<div class="panel-body">${categoryTable()}</div>`)}`;
@@ -686,18 +703,15 @@ function renderCourier() {
   const orders = state.courierOrders || [];
   app.innerHTML = shell(`<main class="page-wrap">
     <div class="dashboard-title"><div><span class="eyebrow">Panel de repartidor</span><h1>Hola, ${escapeHtml(state.user.full_name.split(" ")[0])}</h1><p>Gestiona tu jornada y mantén a la tienda al tanto de tu ubicación.</p></div>
-      <span class="badge ${state.courierShiftActive ? "entregado" : "pendiente"}">${state.courierShiftActive ? "Jornada activa" : "Fuera de jornada"}</span></div>
+      <span class="badge entregado">Jornada activa</span></div>
     <div class="stats-grid">
-      <article class="card stat-card"><span class="stat-label">Tu jornada</span><div class="stat-value" style="font-size:19px">${state.courierShiftActive ? "En curso" : "Inactiva"}</div><span class="stat-foot">${state.courierShiftActive ? "Compartiendo ubicación cuando está disponible" : "Inicia para recibir y entregar pedidos"}</span></article>
+      <article class="card stat-card"><span class="stat-label">Tu jornada</span><div class="stat-value" style="font-size:19px">En curso</div><span class="stat-foot">Compartiendo ubicación cuando está disponible</span></article>
       <article class="card stat-card"><span class="stat-label">Pedidos activos</span><div class="stat-value">${orders.filter((item) => item.status !== "entregado" && item.status !== "cancelado").length}</div><span class="stat-foot">Asignados a tu cuenta</span></article>
-      <article class="card stat-card"><span class="stat-label">Ubicación</span><div class="stat-value" style="font-size:19px" id="geo-status">${state.courierShiftActive ? "Solicitando..." : "Pausada"}</div><span class="stat-foot">El navegador solicitará permiso de ubicación</span></article>
+      <article class="card stat-card"><span class="stat-label">Ubicación</span><div class="stat-value" style="font-size:19px" id="geo-status">Solicitando...</div><span class="stat-foot">El navegador solicitará permiso de ubicación</span></article>
       <article class="card stat-card"><span class="stat-label">Historial</span><button class="button secondary small-button" data-action="courier-history">${state.courierHistory ? "Ver pedidos activos" : "Ver entregas anteriores"}</button></article>
     </div>
     <div class="section-heading"><div><span class="eyebrow">Ruta de trabajo</span><h2>${state.courierHistory ? "Pedidos anteriores" : "Pedidos asignados"}</h2></div>
-      <div class="table-actions">${state.courierShiftActive
-        ? `<button class="button danger small-button" data-action="end-shift">Finalizar jornada</button>`
-        : `<button class="button small-button" data-action="start-shift">Iniciar jornada</button>`}
-        <button class="button secondary small-button" data-action="refresh-courier">Actualizar</button></div></div>
+      <div class="table-actions"><button class="button secondary small-button" data-action="refresh-courier">Actualizar</button></div></div>
     ${orders.length ? orders.map(courierOrderCard).join("") : `<div class="card empty"><div class="empty-icon">🛵</div>${state.courierHistory ? "Aún no tienes pedidos anteriores." : "No tienes pedidos asignados por ahora."}</div>`}
   </main>`, "");
   if (state.courierShiftActive) startGeoTracking();
@@ -731,7 +745,7 @@ function setSession(result) {
   localStorage.setItem("lazo_user", JSON.stringify(state.user));
   state.clientTab = "store";
   state.adminTab = state.user.role === "empleado" ? "orders" : "home";
-  state.courierShiftActive = localStorage.getItem(`lazo_shift_${state.user.id}`) === "true";
+  state.courierShiftActive = false;
   closeTrackingSocket();
   loadRoleData().then(render).catch((error) => {
     toast(errorText(error), "error");
@@ -832,8 +846,18 @@ async function loadRoleData() {
     await loadAdminTab("orders", false);
   }
   if (state.user.role === "repartidor") {
+    await ensureCourierShiftActive();
     state.courierOrders = await api(`/courier/orders?history=${state.courierHistory}`);
   }
+}
+
+async function ensureCourierShiftActive() {
+  try {
+    await api("/courier/shift/start", { method: "POST" });
+  } catch (error) {
+    if (!(error.status === 409 && String(errorText(error)).includes("Ya tienes una jornada iniciada"))) throw error;
+  }
+  state.courierShiftActive = true;
 }
 
 // Seguimiento en vivo: administra el WebSocket y los mapas Leaflet.
@@ -1317,7 +1341,15 @@ document.addEventListener("click", async (event) => {
     } else if (action === "admin-status") {
       const select = document.querySelector(`#status-${id}`);
       if (!select?.value) return;
-      await api(`/admin/orders/${id}/status`, { method: "POST", body: { status: select.value } });
+      const status = select.value;
+      const actionLabel = {
+        confirmado: "confirmar",
+        preparando: "marcar como preparando",
+        cancelado: "cancelar",
+      }[status];
+      const warning = status === "cancelado" ? " Esta acción no se puede deshacer." : "";
+      if (!window.confirm(`¿Estás seguro de que deseas ${actionLabel} el pedido #${id}?${warning}`)) return;
+      await api(`/admin/orders/${id}/status`, { method: "POST", body: { status } });
       await loadAdminTab(state.adminTab, false);
       renderAdmin();
       toast("Estado del pedido actualizado.");
@@ -1375,23 +1407,6 @@ document.addEventListener("click", async (event) => {
       state.courierHistory = !state.courierHistory;
       state.courierOrders = await api(`/courier/orders?history=${state.courierHistory}`);
       renderCourier();
-    } else if (action === "start-shift") {
-      try {
-        await api("/courier/shift/start", { method: "POST" });
-      } catch (error) {
-        if (!(error.status === 409 && String(errorText(error)).includes("Ya tienes una jornada"))) throw error;
-      }
-      state.courierShiftActive = true;
-      localStorage.setItem(`lazo_shift_${state.user.id}`, "true");
-      renderCourier();
-      toast("Jornada iniciada. Permite el acceso a la ubicación para compartirla.");
-    } else if (action === "end-shift") {
-      await api("/courier/shift/end", { method: "POST" });
-      state.courierShiftActive = false;
-      localStorage.removeItem(`lazo_shift_${state.user.id}`);
-      stopGeoTracking();
-      renderCourier();
-      toast("Jornada finalizada.");
     } else if (action === "refresh-courier" || action === "courier-home") {
       if (action === "courier-home") state.courierHistory = false;
       state.courierOrders = await api(`/courier/orders?history=${state.courierHistory}`);
@@ -1428,8 +1443,7 @@ async function initialize() {
     toast(errorText(error), "error");
   }
   if (state.token && state.user) {
-    state.courierShiftActive = state.user.role === "repartidor"
-      && localStorage.getItem(`lazo_shift_${state.user.id}`) === "true";
+    state.courierShiftActive = false;
     try {
       await loadRoleData();
     } catch (error) {

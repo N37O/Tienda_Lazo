@@ -70,6 +70,14 @@ def test_full_flow(client):
 
     # catálogo
     cat = client.post("/categories", json={"name": "Lácteos"}, headers=admin).json()
+    staff_product = client.post("/products", headers=staff, json={
+        "name": "Queso fresco", "price": "2.50", "stock": 8, "category_id": cat["id"],
+    })
+    assert staff_product.status_code == 201, staff_product.text
+    assert staff_product.json()["category_id"] == cat["id"]
+    assert client.patch(f"/products/{staff_product.json()['id']}", headers=staff, json={
+        "name": "Queso fresco actualizado",
+    }).status_code == 403
     prod = client.post("/products", headers=admin, json={
         "name": "Leche 1L", "price": "1.25", "stock": 10, "category_id": cat["id"]}).json()
     assert prod["price"] == 1.25
@@ -187,7 +195,15 @@ def test_full_flow(client):
 
     # no cerrar jornada con pedido en camino; entregar
     assert client.post("/courier/shift/end", headers=rep).status_code == 409
-    assert client.post(f"/courier/orders/{oid}/deliver", headers=rep).status_code == 200
+    delivered = client.post(f"/courier/orders/{oid}/deliver", headers=rep)
+    assert delivered.status_code == 200
+    receipt_order = delivered.json()
+    assert receipt_order["created_at"] and receipt_order["delivered_at"]
+    assert receipt_order["courier"]["full_name"] == "Luis Repartidor"
+    assert receipt_order["items"][0] == {
+        "product_id": prod["id"], "product_name": "Leche 1L", "unit_price": 1.25,
+        "quantity": 4, "subtotal": 5.0,
+    }
     assert client.post(f"/courier/orders/{oid}/deliver", headers=rep).status_code == 409
     assert client.post("/courier/shift/end", headers=rep).status_code == 200
 

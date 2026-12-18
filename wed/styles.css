@@ -187,6 +187,14 @@ td strong { font-size: 11px; }
 .route-create-form .route-couriers { flex: 1 1 100%; }
 .split-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; }
 .order-card { padding: 17px; margin-bottom: 12px; }
+.receipt { margin-top: 16px; padding: 16px; border: 1px solid var(--line); border-radius: 12px; background: #fbfcff; }
+.receipt-heading { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-bottom: 14px; }
+.receipt-heading h4 { margin: 0; font-size: 15px; }
+.receipt-heading span, .receipt-details span { color: var(--muted); font-size: 11px; }
+.receipt-details { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; margin-bottom: 14px; }
+.receipt-details div { display: grid; gap: 4px; }
+.receipt-details strong { font-size: 12px; }
+.receipt table tfoot th { border-top: 1px solid var(--line); color: var(--ink); }
 .order-top { display: flex; align-items: start; justify-content: space-between; gap: 12px; }
 .order-top h3 { margin: 0 0 4px; }
 .order-items { margin: 12px 0; color: var(--muted); font-size: 11px; line-height: 1.7; }
@@ -228,6 +236,7 @@ td strong { font-size: 11px; }
 
 /* Ajustes para telefono: paneles apilados, menu desplazable y formularios compactos. */
 @media (max-width: 760px) {
+  .receipt-details { grid-template-columns: 1fr; }
   .topbar { height: 66px; padding: 0 18px; gap: 15px; }
   .nav-links { gap: 13px; overflow-x: auto; }
   .topbar .nav-link { white-space: nowrap; font-size: 11px; }
