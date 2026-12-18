@@ -77,6 +77,7 @@ class DeliveryOptionsOut(Strict):
     next_delivery_date: date
     orders_open: bool
     today_available: bool
+    today_delivery_fee: Money
     next_delivery_fee: Money
 
 

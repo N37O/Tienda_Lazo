@@ -63,10 +63,11 @@ def delivery_options(db: Session) -> DeliveryOptionsOut:
         today=today,
         next_delivery_date=next_delivery_date,
         orders_open=orders_open,
-        today_available=orders_open and not cutoff_passed,
-        next_delivery_fee=(
+        today_available=orders_open,
+        today_delivery_fee=(
             DELIVERY_FEE_AFTER_DEPARTURE if orders_open and cutoff_passed else Decimal("0.00")
         ),
+        next_delivery_fee=Decimal("0.00"),
     )
 
 
@@ -116,17 +117,12 @@ def checkout(db: Session, user: User, data: CheckoutIn) -> Order:
         )
     today = options.today
     requested_day = data.requested_delivery_date or today
-    if requested_day == today and not options.today_available:
-        raise HTTPException(
-            409,
-            "El repartidor sale a las 8:30; después de esa hora selecciona el siguiente día de entrega.",
-        )
     if requested_day not in (today, options.next_delivery_date):
         raise HTTPException(422, "La fecha debe ser hoy o el siguiente día disponible de entrega")
     delivery_fee = (
-        options.next_delivery_fee
-        if requested_day == options.next_delivery_date
-        else Decimal("0.00")
+        options.today_delivery_fee
+        if requested_day == today
+        else options.next_delivery_fee
     )
     if data.expected_delivery_fee is not None and data.expected_delivery_fee != delivery_fee:
         raise HTTPException(

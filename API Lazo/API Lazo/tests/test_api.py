@@ -136,6 +136,7 @@ def test_full_flow(client, monkeypatch):
     options_before_departure = client.get("/orders/delivery-options", headers=cli)
     assert options_before_departure.status_code == 200
     assert options_before_departure.json()["today_available"] is True
+    assert options_before_departure.json()["today_delivery_fee"] == 0
     assert options_before_departure.json()["orders_open"] is True
     assert options_before_departure.json()["next_delivery_date"] == "2026-12-15"
     assert options_before_departure.json()["next_delivery_fee"] == 0
@@ -167,12 +168,15 @@ def test_full_flow(client, monkeypatch):
     assert client.post("/orders", json=addr, headers=cli).status_code == 409
     local_now[0] = local_now[0].replace(hour=8, minute=30)
     cutoff_options = client.get("/orders/delivery-options", headers=cli).json()
-    assert cutoff_options["today_available"] is False
-    assert cutoff_options["next_delivery_fee"] == 2.0
+    assert cutoff_options["today_available"] is True
+    assert cutoff_options["today_delivery_fee"] == 2.0
+    assert cutoff_options["next_delivery_fee"] == 0
     assert cutoff_options["next_delivery_date"] == "2026-12-15"
     assert client.post("/orders", json={
         **addr, "requested_delivery_date": cutoff_options["today"],
-    }, headers=cli).status_code == 409
+        "expected_delivery_fee": "2.00",
+    }, headers=cli).status_code == 201
+    assert client.post("/cart/items", json={"product_id": prod["id"], "quantity": 4}, headers=cli).status_code == 201
     local_now[0] = local_now[0].replace(hour=8, minute=29)
     local_now[0] = local_now[0].replace(day=18, hour=8, minute=30)
     friday_options = client.get("/orders/delivery-options", headers=cli).json()
@@ -181,7 +185,8 @@ def test_full_flow(client, monkeypatch):
     saturday_options = client.get("/orders/delivery-options", headers=cli).json()
     assert saturday_options["orders_open"] is True
     assert saturday_options["next_delivery_date"] == "2026-12-21"
-    assert saturday_options["next_delivery_fee"] == 2.0
+    assert saturday_options["today_delivery_fee"] == 2.0
+    assert saturday_options["next_delivery_fee"] == 0
     local_now[0] = local_now[0].replace(hour=12, minute=0)
     assert client.get("/orders/delivery-options", headers=cli).json()["orders_open"] is False
     local_now[0] = local_now[0].replace(day=20, hour=9, minute=0)
@@ -197,13 +202,13 @@ def test_full_flow(client, monkeypatch):
     oid = order.json()["id"]
     assert order.json()["total"] == 5.0
     assert client.get("/cart", headers=cli).json()["items"] == []
-    assert client.get(f"/products/{prod['id']}").json()["stock"] == 6  # stock descontado
+    assert client.get(f"/products/{prod['id']}").json()["stock"] == 2  # stock descontado
 
     # cancelar devuelve stock
     client.post("/cart/items", json={"product_id": prod["id"], "quantity": 1}, headers=cli)
     o2 = client.post("/orders", json=addr, headers=cli).json()["id"]
     assert client.post(f"/orders/{o2}/cancel", headers=cli).status_code == 200
-    assert client.get(f"/products/{prod['id']}").json()["stock"] == 6
+    assert client.get(f"/products/{prod['id']}").json()["stock"] == 2
 
     # repartidor
     c = {"email": "rep@test.com", "full_name": "Luis Repartidor", "phone": "+50370001111", "password": "Reparto123"}
@@ -285,13 +290,14 @@ def test_full_flow(client, monkeypatch):
     otro = login(client, "otro@test.com", "Clave1234")
     assert client.get(f"/orders/{oid}", headers=otro).status_code == 404
 
-    # Una salida a reparto cierra los pedidos del mismo día, pero permite mañana con envío.
+    # Después del horario, el pedido de hoy tiene envío y el siguiente día es gratis.
     from models.ruta import current_delivery_date
 
     options_after_departure = client.get("/orders/delivery-options", headers=otro)
     assert options_after_departure.status_code == 200
-    assert options_after_departure.json()["today_available"] is False
-    assert options_after_departure.json()["next_delivery_fee"] == 2.0
+    assert options_after_departure.json()["today_available"] is True
+    assert options_after_departure.json()["today_delivery_fee"] == 2.0
+    assert options_after_departure.json()["next_delivery_fee"] == 0
     tomorrow = options_after_departure.json()["next_delivery_date"]
     from datetime import date
 
@@ -299,25 +305,23 @@ def test_full_flow(client, monkeypatch):
     assert client.post("/cart/items", json={"product_id": prod["id"], "quantity": 1}, headers=otro).status_code == 201
     same_day_order = client.post("/orders", json={
         **addr, "requested_delivery_date": current_delivery_date().isoformat(),
+        "expected_delivery_fee": "2.00",
     }, headers=otro)
-    assert same_day_order.status_code == 409
-    assert client.get("/cart", headers=otro).json()["items"][0]["quantity"] == 1
+    assert same_day_order.status_code == 201
+    assert same_day_order.json()["delivery_fee"] == 2.0
+    assert client.get("/cart", headers=otro).json()["items"] == []
+    assert client.post("/cart/items", json={"product_id": prod["id"], "quantity": 1}, headers=otro).status_code == 201
     invalid_delivery_day = client.post("/orders", json={
         **addr, "requested_delivery_date": (tomorrow + timedelta(days=1)).isoformat(),
     }, headers=otro)
     assert invalid_delivery_day.status_code == 422
-    stale_delivery_fee = client.post("/orders", json={
-        **addr, "requested_delivery_date": tomorrow.isoformat(), "expected_delivery_fee": "0.00",
-    }, headers=otro)
-    assert stale_delivery_fee.status_code == 409
-    assert "costo de envío cambió" in stale_delivery_fee.json()["detail"]
     tomorrow_order = client.post("/orders", json={
-        **addr, "requested_delivery_date": tomorrow.isoformat(), "expected_delivery_fee": "2.00",
+        **addr, "requested_delivery_date": tomorrow.isoformat(), "expected_delivery_fee": "0.00",
     }, headers=otro)
     assert tomorrow_order.status_code == 201, tomorrow_order.text
     assert tomorrow_order.json()["requested_delivery_date"] == tomorrow.isoformat()
-    assert tomorrow_order.json()["delivery_fee"] == 2.0
-    assert tomorrow_order.json()["total"] == 3.25
+    assert tomorrow_order.json()["delivery_fee"] == 0
+    assert tomorrow_order.json()["total"] == 1.25
     assert client.post("/admin/orders/{}/status".format(tomorrow_order.json()["id"]),
                        json={"status": "confirmado"}, headers=admin).status_code == 200
     tomorrow_route_day = list(DeliveryDay)[tomorrow.weekday()]
@@ -346,13 +350,14 @@ def test_full_flow(client, monkeypatch):
     }
     assert client.post(f"/courier/orders/{oid}/deliver", headers=rep).status_code == 409
     after_delivery_options = client.get("/orders/delivery-options", headers=otro).json()
-    assert after_delivery_options["today_available"] is False
-    assert after_delivery_options["next_delivery_fee"] == 2.0
+    assert after_delivery_options["today_available"] is True
+    assert after_delivery_options["today_delivery_fee"] == 2.0
+    assert after_delivery_options["next_delivery_fee"] == 0
     assert client.post("/courier/shift/end", headers=rep).status_code == 200
 
     # reportes y notificaciones
     sales = client.get("/admin/reports/sales", headers=admin).json()
-    assert sales["orders"] == 2 and sales["total_sales"] == 8.25
+    assert sales["orders"] == 4 and sales["total_sales"] == 16.5
     assert client.get("/admin/reports/sales?date_from=2030-02-01&date_to=2030-01-01", headers=admin).status_code == 422
     deliv = client.get("/admin/reports/deliveries", headers=admin).json()
     assert deliv["total_deliveries"] == 1

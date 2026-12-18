@@ -305,8 +305,9 @@ function checkoutModal() {
   if (!state.showCheckout) return "";
   const options = state.deliveryOptions;
   const selectedDate = state.selectedDeliveryDate || (options.today_available ? options.today : options.next_delivery_date);
+  const todayDeliveryFee = Number(options.today_delivery_fee) || 0;
   const nextDeliveryFee = Number(options.next_delivery_fee) || 0;
-  const deliveryFee = selectedDate === options.next_delivery_date ? nextDeliveryFee : 0;
+  const deliveryFee = selectedDate === options.next_delivery_date ? nextDeliveryFee : todayDeliveryFee;
   const total = Number(state.cart.total) + deliveryFee;
   return `<div class="modal-backdrop" data-action="close-checkout-backdrop"><section class="modal" role="dialog" aria-modal="true" aria-labelledby="checkout-title">
     <div class="modal-head"><div><span class="eyebrow">Último paso</span><h2 id="checkout-title">Datos de entrega</h2></div>
@@ -314,11 +315,11 @@ function checkoutModal() {
     <form id="checkout-form">
       <div class="form-field"><label for="requested-delivery-date">Fecha de entrega solicitada</label>
         <select id="requested-delivery-date" name="requested_delivery_date" required>
-          <option value="${options.today}" ${selectedDate === options.today ? "selected" : ""} ${options.today_available ? "" : "disabled"}>Hoy · ${dateLabel(options.today)}${options.today_available ? "" : " · No disponible"}</option>
+          <option value="${options.today}" ${selectedDate === options.today ? "selected" : ""} ${options.today_available ? "" : "disabled"}>Hoy · ${dateLabel(options.today)}${todayDeliveryFee > 0 ? ` · Envío ${money(todayDeliveryFee)}` : ""}${options.today_available ? "" : " · No disponible"}</option>
           <option value="${options.next_delivery_date}" ${selectedDate === options.next_delivery_date ? "selected" : ""}>Siguiente día de entrega · ${dateLabel(options.next_delivery_date)}${nextDeliveryFee > 0 ? ` · Envío ${money(nextDeliveryFee)}` : ""}</option>
         </select>
       </div>
-      ${options.today_available ? "" : `<p class="helper">El repartidor sale a las 8:30. Los pedidos posteriores se programan para el siguiente día de entrega e incluyen ${money(nextDeliveryFee)} de envío.</p>`}
+      ${todayDeliveryFee > 0 ? `<p class="helper">Después de las 8:30, la entrega para hoy tiene un costo de ${money(todayDeliveryFee)}. Pedir para el siguiente día de entrega es gratis.</p>` : ""}
       <div class="form-field"><label for="delivery-address">Dirección completa</label><input id="delivery-address" name="delivery_address" required minlength="5" maxlength="255" placeholder="Calle, número, colonia y referencias"></div>
       <div class="input-row">
         <div class="form-field"><label for="delivery-latitude">Latitud</label><input id="delivery-latitude" name="delivery_latitude" type="number" step="any" min="-90" max="90" required placeholder="19.4326"></div>
@@ -341,7 +342,9 @@ function updateCheckoutTotals() {
   const selectedDate = document.querySelector("#requested-delivery-date")?.value;
   if (!options || !selectedDate) return;
   state.selectedDeliveryDate = selectedDate;
-  const deliveryFee = selectedDate === options.next_delivery_date ? Number(options.next_delivery_fee) || 0 : 0;
+  const deliveryFee = selectedDate === options.next_delivery_date
+    ? Number(options.next_delivery_fee) || 0
+    : Number(options.today_delivery_fee) || 0;
   const total = Number(state.cart.total) + deliveryFee;
   const feeNode = document.querySelector("#checkout-shipping-fee");
   const totalNode = document.querySelector("#checkout-total");
@@ -360,7 +363,7 @@ function renderStore() {
       <h1>Una buena compra empieza aquí.</h1>
       <p>Encuentra tus productos favoritos, arma tu pedido y recibe actualizaciones sobre tu compra.</p>
       <button class="button" data-action="scroll-catalog">Explorar productos <span>↓</span></button></div></section>
-    <p class="ordering-hours">Pedidos: lunes a viernes, 8:00 a 17:00; sábado, 8:00 a 12:00. Domingo cerrado. Entrega el mismo día antes de las 8:30; después, el siguiente día de entrega con $2.00 de envío.</p>
+    <p class="ordering-hours">Pedidos: lunes a viernes, 8:00 a 17:00; sábado, 8:00 a 12:00. Domingo cerrado. Entrega el mismo día antes de las 8:30; después de las 8:30, la entrega de hoy cuesta $2.00 y el siguiente día de entrega es gratis.</p>
     <div class="section-heading"><div><span class="eyebrow">Hecho fácil para ti</span><h2>Compra para tu hogar</h2></div><span class="muted small">${state.products.length} productos disponibles</span></div>
     <div class="catalog-layout" id="catalog">
       <section>
