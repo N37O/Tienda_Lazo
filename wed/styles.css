@@ -161,6 +161,7 @@ td { padding: 13px 12px; border-top: 1px solid #e9edf5; font-size: 11px; vertica
 td strong { font-size: 11px; }
 .table-actions { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
 .table-actions select { min-width: 125px; width: auto; min-height: 34px; padding: 6px 8px; font-size: 10px; }
+.notification-count { display: inline-flex; min-width: 18px; height: 18px; align-items: center; justify-content: center; padding: 0 5px; border-radius: 999px; background: var(--danger); color: #fff; font-size: 9px; font-weight: 800; line-height: 1; }
 .badge { display: inline-flex; align-items: center; padding: 6px 9px; border-radius: 50px; background: #edf2ee; color: #526357; font-size: 9px; font-weight: 800; text-transform: capitalize; white-space: nowrap; }
 .badge.pendiente { background: #fff4d8; color: #92702b; }
 .badge.confirmado, .badge.preparando { background: #eaf2fe; color: #4971a7; }
@@ -206,6 +207,7 @@ td strong { font-size: 11px; }
 .map-links a { color: var(--blue); font-size: 11px; font-weight: 800; }
 .notice { padding: 13px 15px; margin-bottom: 12px; border: 1px solid #dfe7f5; border-radius: 12px; background: #f5f8ff; font-size: 11px; line-height: 1.5; }
 .notice.unread { border-left: 3px solid var(--blue); }
+.notification-toolbar { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-bottom: 12px; }
 .notification-row { display: flex; justify-content: space-between; align-items: center; gap: 14px; }
 .tabs { display: flex; gap: 8px; border-bottom: 1px solid var(--line); margin-bottom: 18px; }
 .tab-button { padding: 10px 12px; border: 0; border-bottom: 2px solid transparent; background: none; color: var(--muted); font-size: 11px; font-weight: 800; }
@@ -215,6 +217,9 @@ td strong { font-size: 11px; }
 .modal-head { display: flex; align-items: start; justify-content: space-between; margin-bottom: 18px; }
 .modal-head h2 { margin: 0; font-size: 21px; }
 .modal-actions { display: flex; justify-content: flex-end; gap: 9px; margin-top: 18px; }
+.checkout-totals { display: grid; gap: 7px; padding-top: 13px; border-top: 1px solid var(--line); font-size: 11px; }
+.checkout-totals div { display: flex; justify-content: space-between; gap: 12px; }
+.checkout-totals .checkout-grand-total { padding-top: 7px; border-top: 1px solid var(--line); font-size: 14px; font-weight: 800; }
 .helper { color: var(--muted); font-size: 10px; line-height: 1.5; }
 .toast-region { position: fixed; z-index: 40; right: 22px; bottom: 22px; display: grid; gap: 9px; width: min(360px, calc(100% - 32px)); }
 .toast { padding: 14px 16px; border: 1px solid #e1e8f4; border-radius: 12px; background: #fff; box-shadow: var(--shadow); font-size: 12px; line-height: 1.5; animation: toast-in .2s ease; }

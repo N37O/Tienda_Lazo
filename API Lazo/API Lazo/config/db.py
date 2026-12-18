@@ -80,3 +80,15 @@ def ensure_employee_role() -> None:
             "ALTER TABLE users MODIFY COLUMN role "
             "ENUM('cliente', 'repartidor', 'admin', 'empleado') NOT NULL DEFAULT 'cliente'"
         ))
+
+
+def ensure_order_delivery_columns() -> None:
+    """Adds delivery scheduling columns to databases created before that feature."""
+    columns = {column["name"] for column in inspect(engine).get_columns("orders")}
+    with engine.begin() as conn:
+        if "requested_delivery_date" not in columns:
+            conn.execute(text("ALTER TABLE orders ADD COLUMN requested_delivery_date DATE NULL"))
+        if "delivery_fee" not in columns:
+            conn.execute(text(
+                "ALTER TABLE orders ADD COLUMN delivery_fee DECIMAL(10, 2) NOT NULL DEFAULT 0.00"
+            ))

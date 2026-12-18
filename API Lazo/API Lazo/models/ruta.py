@@ -1,5 +1,5 @@
 import enum
-from datetime import datetime, timedelta, timezone
+from datetime import date, datetime, timedelta, timezone
 from typing import TYPE_CHECKING
 
 from pydantic import Field, field_validator
@@ -86,9 +86,13 @@ class DeliveryRouteOut(DeliveryRouteSummary):
     couriers: list[UserOut]
 
 
-def current_delivery_day() -> DeliveryDay:
+def current_delivery_date() -> date:
     local_now = datetime.now(timezone.utc) + timedelta(hours=-6)
-    return list(DeliveryDay)[local_now.weekday()]
+    return local_now.date()
+
+
+def current_delivery_day() -> DeliveryDay:
+    return list(DeliveryDay)[current_delivery_date().weekday()]
 
 
 def is_courier_assigned(route: DeliveryRoute, courier_id: int) -> bool:

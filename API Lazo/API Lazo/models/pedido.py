@@ -1,10 +1,10 @@
 import enum
-from datetime import datetime
+from datetime import date, datetime
 from decimal import Decimal
 from typing import Literal
 
 from pydantic import BaseModel, Field
-from sqlalchemy import DateTime, Enum, Double, ForeignKey, Integer, Numeric, String
+from sqlalchemy import Date, DateTime, Enum, Double, ForeignKey, Integer, Numeric, String, text
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from config.db import Base, utcnow
@@ -32,6 +32,8 @@ class Order(Base):
     delivery_latitude: Mapped[float] = mapped_column(Double)
     delivery_longitude: Mapped[float] = mapped_column(Double)
     notes: Mapped[str | None] = mapped_column(String(300), nullable=True)
+    requested_delivery_date: Mapped[date | None] = mapped_column(Date, nullable=True)
+    delivery_fee: Mapped[Decimal] = mapped_column(Numeric(10, 2), default=Decimal("0.00"), server_default=text("0.00"))
     total: Mapped[Decimal] = mapped_column(Numeric(10, 2), default=Decimal("0"))
     created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow, index=True)
     assigned_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
@@ -66,6 +68,15 @@ class CheckoutIn(Strict):
     delivery_latitude: Latitude
     delivery_longitude: Longitude
     notes: str | None = Field(default=None, max_length=300)
+    requested_delivery_date: date | None = None
+    expected_delivery_fee: Decimal | None = Field(default=None, ge=0, max_digits=10, decimal_places=2)
+
+
+class DeliveryOptionsOut(Strict):
+    today: date
+    tomorrow: date
+    today_available: bool
+    tomorrow_delivery_fee: Money
 
 
 class OrderItemOut(ORM):
@@ -80,6 +91,8 @@ class OrderOut(ORM):
     id: int
     status: OrderStatus
     total: Money
+    delivery_fee: Money
+    requested_delivery_date: date | None
     delivery_address: str
     delivery_latitude: float
     delivery_longitude: float

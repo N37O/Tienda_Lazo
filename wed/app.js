@@ -2,7 +2,7 @@ const app = document.querySelector("#app");
 const toastRegion = document.querySelector("#toast-region");
 const API = (window.LAZO_API_URL || "http://127.0.0.1:8000").replace(/\/+$/, "");
 const resetTokenFromUrl = new URLSearchParams(window.location.search).get("reset_token") || "";
-const moneyFormat = new Intl.NumberFormat("es-MX", { style: "currency", currency: "MXN" });
+const moneyFormat = new Intl.NumberFormat("en-US", { style: "currency", currency: "USD" });
 
 // Convierte los estados internos de la API a etiquetas legibles en la interfaz.
 const statusNames = {
@@ -27,8 +27,11 @@ const state = {
   search: "",
   categoryId: null,
   cart: { items: [], total: 0 },
+  deliveryOptions: null,
+  selectedDeliveryDate: "",
   orders: [],
   notifications: [],
+  unreadNotifications: 0,
   adminOrders: [],
   couriers: [],
   routes: [],
@@ -40,6 +43,7 @@ const state = {
   deliveryReport: null,
   courierOrders: [],
   courierHistory: false,
+  courierTab: "orders",
   courierShiftActive: false,
   trackingOrderId: null,
   tracking: null,
@@ -79,10 +83,22 @@ function money(value) {
   return moneyFormat.format(Number(value) || 0);
 }
 
+function notificationBadge() {
+  return state.unreadNotifications > 0
+    ? `<span class="notification-count" aria-label="${state.unreadNotifications} notificaciones no leídas">${state.unreadNotifications}</span>`
+    : "";
+}
+
 function dateTime(value) {
   if (!value) return "—";
   const date = new Date(value);
   return Number.isNaN(date.getTime()) ? "—" : date.toLocaleString("es-MX", { dateStyle: "medium", timeStyle: "short" });
+}
+
+function dateLabel(value) {
+  if (!value) return "—";
+  const date = new Date(`${value}T12:00:00`);
+  return Number.isNaN(date.getTime()) ? "—" : date.toLocaleDateString("es-MX", { dateStyle: "full" });
 }
 
 function statusBadge(status) {
@@ -148,9 +164,10 @@ function header(active = "") {
   if (state.user?.role === "cliente") {
     links = `<button class="nav-link ${active === "store" ? "active" : ""}" data-action="client-tab" data-tab="store">Tienda</button>
       <button class="nav-link ${active === "orders" ? "active" : ""}" data-action="client-tab" data-tab="orders">Mis pedidos</button>
-      <button class="nav-link ${active === "notifications" ? "active" : ""}" data-action="client-tab" data-tab="notifications">Avisos</button>`;
+      <button class="nav-link ${active === "notifications" ? "active" : ""}" data-action="client-tab" data-tab="notifications">Avisos ${notificationBadge()}</button>`;
   } else if (state.user?.role === "repartidor") {
-    links = `<button class="nav-link active" data-action="courier-home">Mi jornada</button>`;
+    links = `<button class="nav-link ${active !== "notifications" ? "active" : ""}" data-action="courier-home">Mi jornada</button>
+      <button class="nav-link ${active === "notifications" ? "active" : ""}" data-action="courier-notifications">Avisos ${notificationBadge()}</button>`;
   } else if (state.user?.role === "admin") {
     links = `<button class="nav-link active" data-action="admin-tab" data-tab="home">Panel de control</button>`;
   } else if (state.user?.role === "empleado") {
@@ -260,10 +277,22 @@ function cartMarkup() {
 
 function checkoutModal() {
   if (!state.showCheckout) return "";
+  const options = state.deliveryOptions;
+  const selectedDate = state.selectedDeliveryDate || (options.today_available ? options.today : options.tomorrow);
+  const tomorrowFee = Number(options.tomorrow_delivery_fee) || 0;
+  const deliveryFee = selectedDate === options.tomorrow ? tomorrowFee : 0;
+  const total = Number(state.cart.total) + deliveryFee;
   return `<div class="modal-backdrop" data-action="close-checkout-backdrop"><section class="modal" role="dialog" aria-modal="true" aria-labelledby="checkout-title">
     <div class="modal-head"><div><span class="eyebrow">Último paso</span><h2 id="checkout-title">Datos de entrega</h2></div>
       <button class="icon-button" data-action="close-checkout" aria-label="Cerrar">×</button></div>
     <form id="checkout-form">
+      <div class="form-field"><label for="requested-delivery-date">Fecha de entrega solicitada</label>
+        <select id="requested-delivery-date" name="requested_delivery_date" required>
+          <option value="${options.today}" ${selectedDate === options.today ? "selected" : ""} ${options.today_available ? "" : "disabled"}>Hoy · ${dateLabel(options.today)}${options.today_available ? "" : " · No disponible"}</option>
+          <option value="${options.tomorrow}" ${selectedDate === options.tomorrow ? "selected" : ""}>Mañana · ${dateLabel(options.tomorrow)}${tomorrowFee > 0 ? ` · Envío ${money(tomorrowFee)}` : ""}</option>
+        </select>
+      </div>
+      ${options.today_available ? "" : `<p class="helper">El repartidor ya salió a entregar. Los pedidos nuevos se programan para mañana e incluyen ${money(tomorrowFee)} de envío.</p>`}
       <div class="form-field"><label for="delivery-address">Dirección completa</label><input id="delivery-address" name="delivery_address" required minlength="5" maxlength="255" placeholder="Calle, número, colonia y referencias"></div>
       <div class="input-row">
         <div class="form-field"><label for="delivery-latitude">Latitud</label><input id="delivery-latitude" name="delivery_latitude" type="number" step="any" min="-90" max="90" required placeholder="19.4326"></div>
@@ -272,9 +301,30 @@ function checkoutModal() {
       <button class="button secondary small-button" type="button" data-action="locate-customer">◎ Usar mi ubicación</button>
       <div class="form-field" style="margin-top:14px"><label for="delivery-notes">Notas para la entrega <span class="muted">(opcional)</span></label><textarea id="delivery-notes" name="notes" maxlength="300" placeholder="Indicaciones para encontrar tu domicilio"></textarea></div>
       <p class="helper">La ubicación se utiliza para mostrar el seguimiento del pedido y calcular una hora aproximada de llegada.</p>
-      <div class="modal-actions"><button class="button secondary" type="button" data-action="close-checkout">Volver</button><button class="button" type="submit">Confirmar pedido · ${money(state.cart.total)}</button></div>
+      <div class="checkout-totals"><div><span>Productos</span><strong>${money(state.cart.total)}</strong></div>
+        <div><span>Envío</span><strong id="checkout-shipping-fee">${money(deliveryFee)}</strong></div>
+        <div class="checkout-grand-total"><span>Total</span><strong id="checkout-total">${money(total)}</strong></div></div>
+      <input type="hidden" name="expected_delivery_fee" id="expected-delivery-fee" value="${deliveryFee.toFixed(2)}">
+      <div class="modal-actions"><button class="button secondary" type="button" data-action="close-checkout">Volver</button><button class="button" id="checkout-confirm" type="submit">Confirmar pedido · ${money(total)}</button></div>
     </form>
   </section></div>`;
+}
+
+function updateCheckoutTotals() {
+  const options = state.deliveryOptions;
+  const selectedDate = document.querySelector("#requested-delivery-date")?.value;
+  if (!options || !selectedDate) return;
+  state.selectedDeliveryDate = selectedDate;
+  const deliveryFee = selectedDate === options.tomorrow ? Number(options.tomorrow_delivery_fee) || 0 : 0;
+  const total = Number(state.cart.total) + deliveryFee;
+  const feeNode = document.querySelector("#checkout-shipping-fee");
+  const totalNode = document.querySelector("#checkout-total");
+  const confirmButton = document.querySelector("#checkout-confirm");
+  const feeInput = document.querySelector("#expected-delivery-fee");
+  if (feeNode) feeNode.textContent = money(deliveryFee);
+  if (totalNode) totalNode.textContent = money(total);
+  if (confirmButton) confirmButton.textContent = `Confirmar pedido · ${money(total)}`;
+  if (feeInput) feeInput.value = deliveryFee.toFixed(2);
 }
 
 // Pagina principal de compra: busqueda, filtros, productos y resumen del carrito.
@@ -291,7 +341,7 @@ function renderStore() {
     <div class="catalog-layout" id="catalog">
       <section>
         <div class="catalog-tools"><label class="search-box"><span class="search-icon">⌕</span><input id="product-search" type="search" placeholder="Busca un producto..." value="${escapeHtml(state.search)}"></label>
-          <span class="muted small">Precios en MXN</span></div>
+          <span class="muted small">Precios en USD</span></div>
         <div class="category-list">${categoryChips}</div>
         <div class="product-grid" id="product-grid"></div>
       </section>
@@ -310,16 +360,20 @@ function orderItemsText(order) {
 }
 
 function receiptMarkup(order) {
+  const itemsTotal = (order.items || []).reduce((total, item) => total + Number(item.subtotal), 0);
+  const deliveryFee = Number(order.delivery_fee) || 0;
   return `<section class="receipt" aria-label="Comprobante de compra del pedido ${order.id}">
     <div class="receipt-heading"><h4>Comprobante de compra</h4><span>Pedido #${order.id}</span></div>
     <div class="receipt-details">
-      <div><span>Fecha de solicitud</span><strong>${dateTime(order.created_at)}</strong></div>
+      <div><span>Fecha solicitada</span><strong>${order.requested_delivery_date ? dateLabel(order.requested_delivery_date) : dateTime(order.created_at)}</strong></div>
       <div><span>Fecha de entrega</span><strong>${dateTime(order.delivered_at)}</strong></div>
       <div><span>Repartidor</span><strong>${escapeHtml(order.courier?.full_name || "No asignado")}</strong></div>
     </div>
     <div class="table-wrap"><table><thead><tr><th>Producto</th><th>Cantidad</th><th>Precio unitario</th><th>Importe</th></tr></thead><tbody>
       ${(order.items || []).map((item) => `<tr><td>${escapeHtml(item.product_name)}</td><td>${item.quantity}</td><td>${money(item.unit_price)}</td><td>${money(item.subtotal)}</td></tr>`).join("")}
-    </tbody><tfoot><tr><th colspan="3">Total</th><th>${money(order.total)}</th></tr></tfoot></table></div>
+    </tbody><tfoot><tr><th colspan="3">Subtotal de productos</th><th>${money(itemsTotal)}</th></tr>
+      ${deliveryFee > 0 ? `<tr><th colspan="3">Envío</th><th>${money(deliveryFee)}</th></tr>` : ""}
+      <tr><th colspan="3">Total</th><th>${money(order.total)}</th></tr></tfoot></table></div>
   </section>`;
 }
 
@@ -363,14 +417,18 @@ function renderClientOrders() {
 }
 
 function renderNotifications() {
-  const notifications = state.notifications || [];
   return `<main class="page-wrap"><div class="dashboard-title"><div><span class="eyebrow">Novedades</span><h1>Notificaciones</h1><p>Recibe actualizaciones de tus pedidos y entregas.</p></div>
-    <button class="button secondary small-button" data-action="refresh-client">Actualizar</button></div>
+    <button class="button secondary small-button" data-action="refresh-notifications">Actualizar</button></div>${notificationsListMarkup()}</main>`;
+}
+
+function notificationsListMarkup() {
+  const notifications = state.notifications || [];
+  return `<div class="notification-toolbar"><span class="muted">${state.unreadNotifications} sin leer</span>
+    <button class="button secondary small-button" data-action="read-all-notifications" ${state.unreadNotifications === 0 ? "disabled" : ""}>Marcar todas como leídas</button></div>
     ${notifications.length ? notifications.map((item) => `<article class="card notice ${item.is_read ? "" : "unread"}">
       <div class="notification-row"><div><strong>${escapeHtml(item.message)}</strong><div class="muted small" style="margin-top:6px">${dateTime(item.created_at)}</div></div>
         ${item.is_read ? "" : `<button class="button secondary small-button" data-action="read-notification" data-id="${item.id}">Marcar leída</button>`}</div></article>`).join("")
-      : `<div class="card empty"><div class="empty-icon">🔔</div>No tienes notificaciones por ahora.</div>`}
-  </main>`;
+      : `<div class="card empty"><div class="empty-icon">🔔</div>No tienes notificaciones por ahora.</div>`}`;
 }
 
 // Elige que pantalla de cliente mostrar y conecta los componentes despues de dibujar.
@@ -402,10 +460,10 @@ const adminItems = [
 // Componentes visuales reutilizados por el panel de administracion.
 function adminNav() {
   const items = state.user.role === "empleado"
-    ? adminItems.filter(([id]) => ["orders", "routes", "couriers", "locations", "products"].includes(id))
+    ? adminItems.filter(([id]) => ["orders", "routes", "couriers", "locations", "products", "notifications"].includes(id))
     : adminItems;
   return `<aside class="card side-nav"><div class="side-label">${state.user.role === "empleado" ? "Operación" : "Gestión de tienda"}</div>${items.map(([id, icon, label]) =>
-    `<button class="nav-link ${state.adminTab === id ? "active" : ""}" data-action="admin-tab" data-tab="${id}"><span>${icon}</span>${label}</button>`
+    `<button class="nav-link ${state.adminTab === id ? "active" : ""}" data-action="admin-tab" data-tab="${id}"><span>${icon}</span>${label}${id === "notifications" ? notificationBadge() : ""}</button>`
   ).join("")}</aside>`;
 }
 
@@ -506,13 +564,13 @@ function routeTable() {
 
 function productTable() {
   if (!state.products.length) return `<div class="empty">No hay productos. Usa el formulario para crear el primero.</div>`;
-  const canManage = state.user.role === "admin";
+  const canManage = ["admin", "empleado"].includes(state.user.role);
   return `<div class="table-wrap"><table><thead><tr><th>Producto</th><th>Precio</th><th>Stock</th><th>Estado</th>${canManage ? "<th>Acciones</th>" : ""}</tr></thead><tbody>
     ${state.products.map((product) => `<tr><td><strong>${escapeHtml(product.name)}</strong><br><span class="muted">${escapeHtml(state.categories.find((c) => c.id === product.category_id)?.name || "—")}</span></td>
-      <td>${money(product.price)}</td><td>${canManage ? `<form class="table-actions" data-stock-form="${product.id}"><input aria-label="Stock" name="stock" type="number" min="0" max="1000000" value="${product.stock}" style="width:82px;min-height:34px"><button class="button secondary small-button" type="submit">Guardar</button></form>` : product.stock}</td>
+      <td>${money(product.price)}</td><td>${canManage ? `<form class="table-actions" data-stock-form="${product.id}"><input aria-label="Stock" name="stock" type="number" min="0" max="1000000" step="1" required value="${product.stock}" style="width:82px;min-height:34px"><button class="button secondary small-button" type="submit">Guardar</button></form>` : product.stock}</td>
       <td>${product.is_active ? `<span class="badge entregado">Activo</span>` : `<span class="badge cancelado">Inactivo</span>`}</td>
       ${canManage ? `<td><div class="table-actions"><button class="button secondary small-button" data-action="edit-product" data-id="${product.id}">Editar</button>
-        ${product.is_active ? `<button class="button danger small-button" data-action="deactivate-product" data-id="${product.id}">Desactivar</button>` : ""}</div></td>` : ""}
+        ${product.is_active ? `<button class="button danger small-button" data-action="deactivate-product" data-id="${product.id}">Eliminar</button>` : ""}</div></td>` : ""}
     </tr>`).join("")}
   </tbody></table></div>`;
 }
@@ -576,10 +634,7 @@ function inventoryTable() {
 }
 
 function adminNotifications() {
-  if (!state.notifications.length) return `<div class="empty">No hay avisos nuevos.</div>`;
-  return `<div class="panel-body">${state.notifications.map((item) => `<article class="notice ${item.is_read ? "" : "unread"}">
-    <div class="notification-row"><div>${escapeHtml(item.message)}<div class="muted small" style="margin-top:6px">${dateTime(item.created_at)}</div></div>
-    ${item.is_read ? "" : `<button class="button secondary small-button" data-action="read-notification" data-id="${item.id}">Marcar leída</button>`}</div></article>`).join("")}</div>`;
+  return `<div class="panel-body">${notificationsListMarkup()}</div>`;
 }
 
 // Presenta los reportes de ventas y el desempeno de las entregas.
@@ -627,7 +682,7 @@ function adminPageContent() {
       ${panel("Cuentas registradas", `<div class="panel-body">${employeeTable()}</div>`)}`;
   }
   if (state.adminTab === "products") {
-    const canManage = state.user.role === "admin";
+    const canManage = ["admin", "empleado"].includes(state.user.role);
     return `<div class="dashboard-title"><div><span class="eyebrow">Catálogo</span><h1>Productos</h1><p>${canManage ? "Agrega productos, edita su información y actualiza existencias." : "Agrega productos nuevos y asígnales una categoría."}</p></div></div>${panel("Agregar producto", productForm())}${panel("Catálogo actual", `<div class="panel-body">${productTable()}</div>`)}`;
   }
   if (state.adminTab === "categories") {
@@ -656,7 +711,7 @@ function adminPageContent() {
       ${state.report ? `<div>${reportMarkup()}</div>` : `<div class="card empty">Selecciona un período y consulta los reportes.</div>`}`;
   }
   if (state.adminTab === "notifications") {
-    return `<div class="dashboard-title"><div><span class="eyebrow">Actividad de la tienda</span><h1>Avisos</h1><p>Notificaciones recibidas por la cuenta de administración.</p></div><button class="button secondary small-button" data-action="refresh-admin">Actualizar</button></div>${panel("Notificaciones", adminNotifications())}`;
+    return `<div class="dashboard-title"><div><span class="eyebrow">Actividad de la tienda</span><h1>Avisos</h1><p>Notificaciones recibidas por tu cuenta.</p></div><button class="button secondary small-button" data-action="refresh-notifications">Actualizar</button></div>${panel("Notificaciones", adminNotifications())}`;
   }
   return `<div class="dashboard-title"><div><span class="eyebrow">Súper Tienda Lazo</span><h1>Resumen de la tienda</h1><p>Un vistazo a la actividad reciente y las tareas de hoy.</p></div><button class="button secondary small-button" data-action="refresh-admin">Actualizar</button></div>
     ${adminStats()}<div class="split-grid">${panel("Pedidos recientes", `<div class="panel-body">${adminOrdersTable()}</div>`, `<button class="text-button" data-action="admin-tab" data-tab="orders">Ver todos</button>`)}
@@ -701,7 +756,9 @@ function courierOrderCard(order) {
 // Panel del repartidor: jornada, ubicacion, pedidos activos e historial.
 function renderCourier() {
   const orders = state.courierOrders || [];
-  app.innerHTML = shell(`<main class="page-wrap">
+  const content = state.courierTab === "notifications"
+    ? `<main class="page-wrap"><div class="dashboard-title"><div><span class="eyebrow">Novedades</span><h1>Notificaciones</h1><p>Actualizaciones de tus pedidos y entregas.</p></div><button class="button secondary small-button" data-action="refresh-notifications">Actualizar</button></div>${notificationsListMarkup()}</main>`
+    : `<main class="page-wrap">
     <div class="dashboard-title"><div><span class="eyebrow">Panel de repartidor</span><h1>Hola, ${escapeHtml(state.user.full_name.split(" ")[0])}</h1><p>Gestiona tu jornada y mantén a la tienda al tanto de tu ubicación.</p></div>
       <span class="badge entregado">Jornada activa</span></div>
     <div class="stats-grid">
@@ -713,7 +770,8 @@ function renderCourier() {
     <div class="section-heading"><div><span class="eyebrow">Ruta de trabajo</span><h2>${state.courierHistory ? "Pedidos anteriores" : "Pedidos asignados"}</h2></div>
       <div class="table-actions"><button class="button secondary small-button" data-action="refresh-courier">Actualizar</button></div></div>
     ${orders.length ? orders.map(courierOrderCard).join("") : `<div class="card empty"><div class="empty-icon">🛵</div>${state.courierHistory ? "Aún no tienes pedidos anteriores." : "No tienes pedidos asignados por ahora."}</div>`}
-  </main>`, "");
+  </main>`;
+  app.innerHTML = shell(content, state.courierTab);
   if (state.courierShiftActive) startGeoTracking();
 }
 
@@ -745,6 +803,9 @@ function setSession(result) {
   localStorage.setItem("lazo_user", JSON.stringify(state.user));
   state.clientTab = "store";
   state.adminTab = state.user.role === "empleado" ? "orders" : "home";
+  state.showCheckout = false;
+  state.deliveryOptions = null;
+  state.selectedDeliveryDate = "";
   state.courierShiftActive = false;
   closeTrackingSocket();
   loadRoleData().then(render).catch((error) => {
@@ -767,6 +828,11 @@ function clearAuth() {
   state.cart = { items: [], total: 0 };
   state.orders = [];
   state.notifications = [];
+  state.unreadNotifications = 0;
+  state.showCheckout = false;
+  state.deliveryOptions = null;
+  state.selectedDeliveryDate = "";
+  state.courierTab = "orders";
   state.courierShiftActive = false;
   state.trackingOrderId = null;
   state.tracking = null;
@@ -783,14 +849,30 @@ async function loadCatalog() {
 }
 
 async function loadClientData() {
-  const [cart, orders, notifications] = await Promise.all([
+  const [cart, orders, notifications, unread] = await Promise.all([
     api("/cart"),
     api("/orders?limit=100"),
     api("/notifications?limit=100"),
+    api("/notifications/unread-count"),
   ]);
   state.cart = cart;
   state.orders = orders;
   state.notifications = notifications;
+  state.unreadNotifications = unread.count;
+}
+
+async function loadNotificationData() {
+  const [notifications, unread] = await Promise.all([
+    api("/notifications?limit=100"),
+    api("/notifications/unread-count"),
+  ]);
+  state.notifications = notifications;
+  state.unreadNotifications = unread.count;
+}
+
+async function loadNotificationCount() {
+  const unread = await api("/notifications/unread-count");
+  state.unreadNotifications = unread.count;
 }
 
 async function loadAdminTab(tab, shouldRender = true) {
@@ -828,6 +910,7 @@ async function loadAdminTab(tab, shouldRender = true) {
     } else if (tab === "notifications") {
       state.notifications = await api("/notifications?limit=100");
     }
+    state.unreadNotifications = (await api("/notifications/unread-count")).count;
     state.adminLoading = false;
     if (shouldRender) renderAdmin();
   } catch (error) {
@@ -847,7 +930,23 @@ async function loadRoleData() {
   }
   if (state.user.role === "repartidor") {
     await ensureCourierShiftActive();
-    state.courierOrders = await api(`/courier/orders?history=${state.courierHistory}`);
+    const [orders] = await Promise.all([
+      api(`/courier/orders?history=${state.courierHistory}`),
+      loadNotificationData(),
+    ]);
+    state.courierOrders = orders;
+  }
+}
+
+async function refreshNotificationsForCurrentUser() {
+  await loadNotificationData();
+  if (state.user.role === "cliente") {
+    renderClient();
+  } else if (state.user.role === "repartidor") {
+    renderCourier();
+  } else {
+    await loadAdminTab(state.adminTab, false);
+    renderAdmin();
   }
 }
 
@@ -1076,9 +1175,30 @@ async function submitForm(form) {
       delivery_latitude: Number(data.delivery_latitude),
       delivery_longitude: Number(data.delivery_longitude),
       notes: data.notes || null,
+      requested_delivery_date: data.requested_delivery_date,
+      expected_delivery_fee: Number(data.expected_delivery_fee),
     };
-    const order = await api("/orders", { method: "POST", body: payload });
+    let order;
+    try {
+      order = await api("/orders", { method: "POST", body: payload });
+    } catch (error) {
+      const deliveryChanged = error.status === 409
+        && ["El repartidor ya salió", "El costo de envío cambió"].some((message) => String(errorText(error)).includes(message));
+      if (deliveryChanged) {
+        const previousDate = state.selectedDeliveryDate;
+        state.deliveryOptions = await api("/orders/delivery-options");
+        state.selectedDeliveryDate = previousDate === state.deliveryOptions.today && !state.deliveryOptions.today_available
+          ? state.deliveryOptions.tomorrow
+          : [state.deliveryOptions.today, state.deliveryOptions.tomorrow].includes(previousDate)
+            ? previousDate
+            : state.deliveryOptions.today_available ? state.deliveryOptions.today : state.deliveryOptions.tomorrow;
+        renderClient();
+      }
+      throw error;
+    }
     state.showCheckout = false;
+    state.deliveryOptions = null;
+    state.selectedDeliveryDate = "";
     state.clientTab = "orders";
     state.trackingOrderId = null;
     closeTrackingSocket();
@@ -1156,6 +1276,7 @@ async function submitForm(form) {
       name: data.name,
       description: data.description || null,
       price: Number(data.price),
+      stock: Number(data.stock),
       category_id: Number(data.category_id),
       image_url: data.image_url || null,
     };
@@ -1176,6 +1297,7 @@ function editProductModal() {
     <form id="edit-product-form"><div class="form-field"><label>Nombre</label><input name="name" required minlength="2" maxlength="150" value="${escapeHtml(product.name)}"></div>
       <div class="form-field"><label>Descripción</label><textarea name="description" maxlength="2000">${escapeHtml(product.description || "")}</textarea></div>
       <div class="input-row"><div class="form-field"><label>Precio</label><input name="price" type="number" min="0.01" step="0.01" required value="${product.price}"></div>
+        <div class="form-field"><label>Stock</label><input name="stock" type="number" min="0" max="1000000" step="1" required value="${product.stock}"></div>
         <div class="form-field"><label>Categoría</label><select name="category_id" required>${state.categories.map((category) => `<option value="${category.id}" ${category.id === product.category_id ? "selected" : ""}>${escapeHtml(category.name)}</option>`).join("")}</select></div></div>
       <div class="form-field"><label>URL de imagen <span class="muted">(opcional)</span></label><input name="image_url" type="url" maxlength="500" value="${escapeHtml(product.image_url || "")}"></div>
       <div class="modal-actions"><button class="button secondary" type="button" data-action="close-edit-product">Cancelar</button><button class="button" type="submit">Guardar cambios</button></div>
@@ -1216,6 +1338,10 @@ document.addEventListener("input", (event) => {
 
 document.addEventListener("change", (event) => {
   const select = event.target;
+  if (select.id === "requested-delivery-date") {
+    updateCheckoutTotals();
+    return;
+  }
   if (!select.id.startsWith("route-")) return;
   const orderId = select.id.slice("route-".length);
   const courierSelect = document.querySelector(`#courier-${orderId}`);
@@ -1255,6 +1381,9 @@ document.addEventListener("click", async (event) => {
       }
     } else if (action === "client-tab") {
       const tab = element.dataset.tab;
+      state.showCheckout = false;
+      state.deliveryOptions = null;
+      state.selectedDeliveryDate = "";
       if (tab !== "orders") {
         state.trackingOrderId = null;
         state.tracking = null;
@@ -1289,11 +1418,16 @@ document.addEventListener("click", async (event) => {
         renderAuth();
         toast("Inicia sesión para finalizar tu compra.");
       } else {
+        state.deliveryOptions = await api("/orders/delivery-options");
+        state.selectedDeliveryDate = state.deliveryOptions.today_available
+          ? state.deliveryOptions.today : state.deliveryOptions.tomorrow;
         state.showCheckout = true;
         renderClient();
       }
     } else if (action === "close-checkout") {
       state.showCheckout = false;
+      state.deliveryOptions = null;
+      state.selectedDeliveryDate = "";
       renderClient();
     } else if (action === "locate-customer") {
       if (!navigator.geolocation) throw new Error("Este navegador no permite obtener la ubicación.");
@@ -1323,9 +1457,19 @@ document.addEventListener("click", async (event) => {
       await loadTracking(id);
     } else if (action === "read-notification") {
       await api(`/notifications/${id}/read`, { method: "POST" });
-      if (state.user.role === "admin") await loadAdminTab("notifications", false);
-      else await loadClientData();
-      render();
+      await refreshNotificationsForCurrentUser();
+    } else if (action === "read-all-notifications") {
+      if (state.unreadNotifications === 0) return;
+      const result = await api("/notifications/read-all", { method: "POST" });
+      await refreshNotificationsForCurrentUser();
+      toast(`${result.updated} notificación(es) marcada(s) como leída(s).`);
+    } else if (action === "refresh-notifications") {
+      await refreshNotificationsForCurrentUser();
+      toast("Notificaciones actualizadas.");
+    } else if (action === "courier-notifications") {
+      state.courierTab = "notifications";
+      await loadNotificationData();
+      renderCourier();
     } else if (action === "admin-tab") {
       state.adminTab = element.dataset.tab;
       await loadAdminTab(state.adminTab, false);
@@ -1379,11 +1523,11 @@ document.addEventListener("click", async (event) => {
       state.editProduct = null;
       renderAdmin();
     } else if (action === "deactivate-product") {
-      if (!window.confirm("¿Desactivar este producto del catálogo?")) return;
+      if (!window.confirm("¿Eliminar este producto del catálogo? Ya no estará disponible para nuevas compras; se conservará en el historial de pedidos.")) return;
       await api(`/products/${id}`, { method: "DELETE" });
       await loadAdminTab("products", false);
       renderAdmin();
-      toast("Producto desactivado.");
+      toast("Producto eliminado del catálogo.");
     } else if (action === "save-category") {
       const name = document.querySelector(`#category-name-${id}`)?.value.trim();
       const description = document.querySelector(`#category-description-${id}`)?.value.trim();
@@ -1408,8 +1552,12 @@ document.addEventListener("click", async (event) => {
       state.courierOrders = await api(`/courier/orders?history=${state.courierHistory}`);
       renderCourier();
     } else if (action === "refresh-courier" || action === "courier-home") {
-      if (action === "courier-home") state.courierHistory = false;
+      if (action === "courier-home") {
+        state.courierHistory = false;
+        state.courierTab = "orders";
+      }
       state.courierOrders = await api(`/courier/orders?history=${state.courierHistory}`);
+      await loadNotificationCount();
       renderCourier();
     } else if (action === "start-delivery") {
       await api(`/courier/orders/${id}/start`, { method: "POST" });

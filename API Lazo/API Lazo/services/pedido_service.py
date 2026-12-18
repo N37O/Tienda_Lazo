@@ -1,3 +1,4 @@
+from datetime import date, datetime, time, timedelta
 from decimal import Decimal
 
 from fastapi import HTTPException
@@ -6,9 +7,9 @@ from sqlalchemy.orm import Session
 
 from models.carrito import CartItem
 from models.jornada import CourierShift
-from models.pedido import CheckoutIn, Order, OrderItem, OrderStatus
+from models.pedido import CheckoutIn, DeliveryOptionsOut, Order, OrderItem, OrderStatus
 from models.producto import Product
-from models.ruta import DeliveryRoute, is_courier_assigned
+from models.ruta import DeliveryDay, DeliveryRoute, current_delivery_date, is_courier_assigned
 from models.usuario import Role, User
 from services.notificacion_service import notify, notify_admins
 from config.db import utcnow
@@ -18,6 +19,31 @@ ADMIN_TRANSITIONS = {
     OrderStatus.confirmado: {OrderStatus.preparando, OrderStatus.cancelado},
     OrderStatus.preparando: {OrderStatus.cancelado},
 }
+DELIVERY_FEE_AFTER_DEPARTURE = Decimal("2.00")
+LOCAL_UTC_OFFSET = timedelta(hours=-6)
+
+
+def _delivery_started_today(db: Session, local_day: date) -> bool:
+    utc_day_start = datetime.combine(local_day, time.min) - LOCAL_UTC_OFFSET
+    return db.scalar(
+        select(Order.id)
+        .where(
+            Order.started_at >= utc_day_start,
+            Order.started_at < utc_day_start + timedelta(days=1),
+        )
+        .limit(1)
+    ) is not None
+
+
+def delivery_options(db: Session) -> DeliveryOptionsOut:
+    today = current_delivery_date()
+    departed = _delivery_started_today(db, today)
+    return DeliveryOptionsOut(
+        today=today,
+        tomorrow=today + timedelta(days=1),
+        today_available=not departed,
+        tomorrow_delivery_fee=DELIVERY_FEE_AFTER_DEPARTURE if departed else Decimal("0.00"),
+    )
 
 
 def get_order_or_404(db: Session, order_id: int) -> Order:
@@ -58,7 +84,32 @@ def checkout(db: Session, user: User, data: CheckoutIn) -> Order:
     if not cart:
         raise HTTPException(400, "El carrito está vacío")
 
-    order = Order(customer_id=user.id, **data.model_dump())
+    today = current_delivery_date()
+    tomorrow = today + timedelta(days=1)
+    requested_day = data.requested_delivery_date or today
+    if requested_day not in (today, tomorrow):
+        raise HTTPException(422, "La entrega debe solicitarse para hoy o mañana")
+    departed = _delivery_started_today(db, today)
+    if requested_day == today and departed:
+        raise HTTPException(
+            409,
+            "El repartidor ya salió; no se aceptan más entregas para hoy. Selecciona mañana.",
+        )
+    delivery_fee = DELIVERY_FEE_AFTER_DEPARTURE if requested_day == tomorrow and departed else Decimal("0.00")
+    if data.expected_delivery_fee is not None and data.expected_delivery_fee != delivery_fee:
+        raise HTTPException(
+            409,
+            "El costo de envío cambió. Revisa el total actualizado antes de confirmar el pedido.",
+        )
+    order = Order(
+        customer_id=user.id,
+        delivery_address=data.delivery_address,
+        delivery_latitude=data.delivery_latitude,
+        delivery_longitude=data.delivery_longitude,
+        notes=data.notes,
+        requested_delivery_date=requested_day,
+        delivery_fee=delivery_fee,
+    )
     total, problems = Decimal("0"), []
     for ci in cart:
         product = db.scalar(select(Product).where(Product.id == ci.product_id).with_for_update())
@@ -78,12 +129,12 @@ def checkout(db: Session, user: User, data: CheckoutIn) -> Order:
         db.rollback()
         raise HTTPException(409, detail=problems)
 
-    order.total = total
+    order.total = total + delivery_fee
     db.add(order)
     db.flush()
     db.execute(delete(CartItem).where(CartItem.user_id == user.id))
     notify(db, user.id, f"Recibimos tu pedido #{order.id}. Te avisaremos cuando sea confirmado.", order.id)
-    notify_admins(db, f"Nuevo pedido #{order.id} por ${total}", order.id)
+    notify_admins(db, f"Nuevo pedido #{order.id} por ${order.total}", order.id)
     db.commit()
     return order
 
@@ -120,6 +171,10 @@ def assign_courier(db: Session, order_id: int, courier_id: int, route_id: int) -
     route = db.get(DeliveryRoute, route_id)
     if not route:
         raise HTTPException(404, "Ruta no encontrada")
+    if order.requested_delivery_date:
+        requested_route_day = list(DeliveryDay)[order.requested_delivery_date.weekday()]
+        if route.delivery_day != requested_route_day:
+            raise HTTPException(409, "La ruta seleccionada no corresponde a la fecha solicitada")
     courier = db.get(User, courier_id)
     if not courier or courier.role != Role.repartidor or not courier.is_active:
         raise HTTPException(404, "Repartidor no encontrado o inactivo")

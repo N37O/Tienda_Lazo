@@ -1,5 +1,6 @@
 import os
 import tempfile
+from datetime import timedelta
 
 _db = os.path.join(tempfile.mkdtemp(), "test.db")
 os.environ["DATABASE_URL"] = f"sqlite:///{_db}"
@@ -75,9 +76,26 @@ def test_full_flow(client):
     })
     assert staff_product.status_code == 201, staff_product.text
     assert staff_product.json()["category_id"] == cat["id"]
-    assert client.patch(f"/products/{staff_product.json()['id']}", headers=staff, json={
-        "name": "Queso fresco actualizado",
-    }).status_code == 403
+    staff_product_id = staff_product.json()["id"]
+    staff_update = client.patch(f"/products/{staff_product_id}", headers=staff, json={
+        "name": "  Queso fresco actualizado ", "price": "3.25", "stock": 12,
+    })
+    assert staff_update.status_code == 200, staff_update.text
+    assert staff_update.json()["name"] == "Queso fresco actualizado"
+    assert staff_update.json()["stock"] == 12
+    assert client.patch(f"/products/{staff_product_id}", headers=staff, json={}).status_code == 422
+    assert client.patch(f"/products/{staff_product_id}", headers=staff, json={
+        "name": "  ",
+    }).status_code == 422
+    assert client.patch(f"/products/{staff_product_id}", headers=staff, json={
+        "stock": 1_000_001,
+    }).status_code == 422
+    assert client.delete(f"/products/{staff_product_id}", headers=staff).status_code == 204
+    assert all(item["id"] != staff_product_id for item in client.get("/products?limit=100").json())
+    assert client.get(f"/products/{staff_product_id}").status_code == 404
+    assert client.post("/products", headers=staff, json={
+        "name": "  ", "price": "2.50", "stock": 1, "category_id": cat["id"],
+    }).status_code == 422
     prod = client.post("/products", headers=admin, json={
         "name": "Leche 1L", "price": "1.25", "stock": 10, "category_id": cat["id"]}).json()
     assert prod["price"] == 1.25
@@ -91,9 +109,18 @@ def test_full_flow(client):
     assert client.post("/auth/register", json=ok).status_code == 201
     assert client.post("/auth/register", json=ok).status_code == 409
     cli = login(client, "ana@test.com", "Clave1234")
+    options_before_departure = client.get("/orders/delivery-options", headers=cli)
+    assert options_before_departure.status_code == 200
+    assert options_before_departure.json()["today_available"] is True
+    assert options_before_departure.json()["tomorrow_delivery_fee"] == 0
 
     # el cliente no puede administrar
     assert client.post("/categories", json={"name": "X1"}, headers=cli).status_code == 403
+    assert client.post("/products", headers=cli, json={
+        "name": "Producto no permitido", "price": "1.00", "stock": 1, "category_id": cat["id"],
+    }).status_code == 403
+    assert client.patch(f"/products/{prod['id']}", headers=cli, json={"name": "No permitido"}).status_code == 403
+    assert client.delete(f"/products/{prod['id']}", headers=cli).status_code == 403
     assert client.get("/admin/orders").status_code == 401
 
     # carrito: stock
@@ -193,6 +220,51 @@ def test_full_flow(client):
     otro = login(client, "otro@test.com", "Clave1234")
     assert client.get(f"/orders/{oid}", headers=otro).status_code == 404
 
+    # Una salida a reparto cierra los pedidos del mismo día, pero permite mañana con envío.
+    from models.ruta import current_delivery_date
+
+    tomorrow = current_delivery_date() + timedelta(days=1)
+    options_after_departure = client.get("/orders/delivery-options", headers=otro)
+    assert options_after_departure.status_code == 200
+    assert options_after_departure.json()["today_available"] is False
+    assert options_after_departure.json()["tomorrow_delivery_fee"] == 2.0
+    assert client.post("/cart/items", json={"product_id": prod["id"], "quantity": 1}, headers=otro).status_code == 201
+    same_day_order = client.post("/orders", json={
+        **addr, "requested_delivery_date": current_delivery_date().isoformat(),
+    }, headers=otro)
+    assert same_day_order.status_code == 409
+    assert client.get("/cart", headers=otro).json()["items"][0]["quantity"] == 1
+    invalid_delivery_day = client.post("/orders", json={
+        **addr, "requested_delivery_date": (tomorrow + timedelta(days=1)).isoformat(),
+    }, headers=otro)
+    assert invalid_delivery_day.status_code == 422
+    stale_delivery_fee = client.post("/orders", json={
+        **addr, "requested_delivery_date": tomorrow.isoformat(), "expected_delivery_fee": "0.00",
+    }, headers=otro)
+    assert stale_delivery_fee.status_code == 409
+    assert "costo de envío cambió" in stale_delivery_fee.json()["detail"]
+    tomorrow_order = client.post("/orders", json={
+        **addr, "requested_delivery_date": tomorrow.isoformat(), "expected_delivery_fee": "2.00",
+    }, headers=otro)
+    assert tomorrow_order.status_code == 201, tomorrow_order.text
+    assert tomorrow_order.json()["requested_delivery_date"] == tomorrow.isoformat()
+    assert tomorrow_order.json()["delivery_fee"] == 2.0
+    assert tomorrow_order.json()["total"] == 3.25
+    assert client.post("/admin/orders/{}/status".format(tomorrow_order.json()["id"]),
+                       json={"status": "confirmado"}, headers=admin).status_code == 200
+    tomorrow_route_day = list(DeliveryDay)[tomorrow.weekday()]
+    tomorrow_route = client.post("/admin/routes", headers=admin, json={
+        "name": "Ruta de mañana", "delivery_day": tomorrow_route_day.value,
+        "courier_ids": [courier["id"]],
+    })
+    assert tomorrow_route.status_code == 201, tomorrow_route.text
+    assert client.post(f"/admin/orders/{tomorrow_order.json()['id']}/assign", headers=admin, json={
+        "courier_id": courier["id"], "route_id": route["id"],
+    }).status_code == 409
+    assert client.post(f"/admin/orders/{tomorrow_order.json()['id']}/assign", headers=admin, json={
+        "courier_id": courier["id"], "route_id": tomorrow_route.json()["id"],
+    }).status_code == 200
+
     # no cerrar jornada con pedido en camino; entregar
     assert client.post("/courier/shift/end", headers=rep).status_code == 409
     delivered = client.post(f"/courier/orders/{oid}/deliver", headers=rep)
@@ -205,16 +277,34 @@ def test_full_flow(client):
         "quantity": 4, "subtotal": 5.0,
     }
     assert client.post(f"/courier/orders/{oid}/deliver", headers=rep).status_code == 409
+    after_delivery_options = client.get("/orders/delivery-options", headers=otro).json()
+    assert after_delivery_options["today_available"] is False
+    assert after_delivery_options["tomorrow_delivery_fee"] == 2.0
     assert client.post("/courier/shift/end", headers=rep).status_code == 200
 
     # reportes y notificaciones
     sales = client.get("/admin/reports/sales", headers=admin).json()
-    assert sales["orders"] == 1 and sales["total_sales"] == 5.0
+    assert sales["orders"] == 2 and sales["total_sales"] == 8.25
     assert client.get("/admin/reports/sales?date_from=2030-02-01&date_to=2030-01-01", headers=admin).status_code == 422
     deliv = client.get("/admin/reports/deliveries", headers=admin).json()
     assert deliv["total_deliveries"] == 1
     assert len(client.get("/notifications", headers=cli).json()) >= 4
     assert client.get("/admin/inventory?low_stock_threshold=10", headers=admin).status_code == 200
+    notifications = client.get("/notifications?limit=100", headers=cli).json()
+    unread_count = client.get("/notifications/unread-count", headers=cli).json()["count"]
+    assert unread_count == sum(not notification["is_read"] for notification in notifications)
+    assert unread_count > 0
+    otro_unread_count = client.get("/notifications/unread-count", headers=otro).json()["count"]
+    assert otro_unread_count > 0
+    marked = client.post("/notifications/read-all", headers=cli)
+    assert marked.status_code == 200
+    assert marked.json()["updated"] == unread_count
+    assert client.get("/notifications/unread-count", headers=cli).json()["count"] == 0
+    assert client.get("/notifications/unread-count", headers=otro).json()["count"] == otro_unread_count
+    assert client.get("/notifications/unread-count", headers=rep).json()["count"] > 0
+    assert client.post("/notifications/read-all", headers=rep).status_code == 200
+    assert client.get("/notifications/unread-count", headers=rep).json()["count"] == 0
+    assert client.get("/notifications/unread-count", headers=staff).json()["count"] == 0
 
 
 def test_websocket_tracking(client):

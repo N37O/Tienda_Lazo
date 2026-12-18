@@ -2,7 +2,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from config.permissions import admin_o_empleado, solo_admin
+from config.permissions import admin_o_empleado
 from config.session_Dependencia import get_db
 from models.categoria import Category
 from models.producto import Product, ProductIn, ProductOut, ProductUpdate, StockIn
@@ -47,7 +47,7 @@ def create_product(data: ProductIn, db: Session = Depends(get_db)):
     return product
 
 
-@router.patch("/{product_id}", response_model=ProductOut, dependencies=[Depends(solo_admin)])
+@router.patch("/{product_id}", response_model=ProductOut, dependencies=[Depends(admin_o_empleado)])
 def update_product(product_id: int, data: ProductUpdate, db: Session = Depends(get_db)):
     product = db.get(Product, product_id)
     if not product:
@@ -55,15 +55,17 @@ def update_product(product_id: int, data: ProductUpdate, db: Session = Depends(g
     changes = data.model_dump(exclude_unset=True)
     if "category_id" in changes and not db.get(Category, changes["category_id"]):
         raise HTTPException(422, "La categoría indicada no existe")
+    if not changes:
+        raise HTTPException(422, "Debes indicar al menos un campo para actualizar")
     for k, v in changes.items():
-        if v is None and k in ("name", "price", "category_id", "is_active"):
+        if v is None and k in ("name", "price", "category_id", "is_active", "stock"):
             raise HTTPException(422, f"El campo '{k}' no puede ser nulo")
         setattr(product, k, v)
     db.commit()
     return product
 
 
-@router.put("/{product_id}/stock", response_model=ProductOut, dependencies=[Depends(solo_admin)])
+@router.put("/{product_id}/stock", response_model=ProductOut, dependencies=[Depends(admin_o_empleado)])
 def set_stock(product_id: int, data: StockIn, db: Session = Depends(get_db)):
     product = db.get(Product, product_id)
     if not product:
@@ -73,7 +75,7 @@ def set_stock(product_id: int, data: StockIn, db: Session = Depends(get_db)):
     return product
 
 
-@router.delete("/{product_id}", status_code=204, dependencies=[Depends(solo_admin)],
+@router.delete("/{product_id}", status_code=204, dependencies=[Depends(admin_o_empleado)],
                summary="Desactiva el producto (conserva el historial de pedidos)")
 def deactivate_product(product_id: int, db: Session = Depends(get_db)):
     product = db.get(Product, product_id)

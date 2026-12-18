@@ -3,7 +3,7 @@ from contextlib import asynccontextmanager
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
-from config.db import Base, engine, ensure_database, ensure_employee_role
+from config.db import Base, engine, ensure_database, ensure_employee_role, ensure_order_delivery_columns
 from config.settings import settings
 
 # Importar los modelos registra las tablas en Base.metadata
@@ -20,6 +20,7 @@ async def lifespan(_: FastAPI):
     ensure_database()
     Base.metadata.create_all(engine)  # en producción: usar Alembic
     ensure_employee_role()
+    ensure_order_delivery_columns()
     seed_admin()
     yield
 

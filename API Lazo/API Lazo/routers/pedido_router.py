@@ -5,7 +5,7 @@ from sqlalchemy.orm import Session
 from config.permissions import solo_cliente
 from config.security_Dependencia import get_current_user
 from config.session_Dependencia import get_db
-from models.pedido import CheckoutIn, Order, OrderOut, OrderStatus, TrackingOut
+from models.pedido import CheckoutIn, DeliveryOptionsOut, Order, OrderOut, OrderStatus, TrackingOut
 from models.usuario import User
 from services import pedido_service
 from services.tracking_service import tracking_for
@@ -16,6 +16,11 @@ router = APIRouter(prefix="/orders", tags=["Pedidos (cliente)"])
 @router.post("", response_model=OrderOut, status_code=201, summary="Crear pedido desde el carrito")
 def checkout(data: CheckoutIn, user: User = Depends(solo_cliente), db: Session = Depends(get_db)):
     return pedido_service.checkout(db, user, data)
+
+
+@router.get("/delivery-options", response_model=DeliveryOptionsOut, summary="Fechas y costo de entrega disponibles")
+def delivery_options(user: User = Depends(solo_cliente), db: Session = Depends(get_db)):
+    return pedido_service.delivery_options(db)
 
 
 @router.get("", response_model=list[OrderOut], summary="Historial de pedidos")

@@ -6,7 +6,7 @@ from config.db import utcnow
 from config.settings import settings
 from models.jornada import CourierShift
 from models.pedido import Order, OrderStatus
-from models.ruta import current_delivery_day, is_courier_assigned
+from models.ruta import current_delivery_date, current_delivery_day, is_courier_assigned
 from models.ubicacion import CourierLocation, LocationIn
 from models.usuario import User
 from services.notificacion_service import notify
@@ -77,6 +77,8 @@ def start_delivery(db: Session, courier: User, order_id: int) -> Order:
         raise HTTPException(403, "No tienes autorización para realizar entregas en esta ruta")
     if route.delivery_day != current_delivery_day():
         raise HTTPException(409, f"Esta ruta se entrega los {route.delivery_day.value}")
+    if order.requested_delivery_date and order.requested_delivery_date != current_delivery_date():
+        raise HTTPException(409, "La fecha solicitada para este pedido no es hoy")
     if not get_open_shift(db, courier.id):
         raise HTTPException(409, "Debes iniciar tu jornada")
     if not db.get(CourierLocation, courier.id):
