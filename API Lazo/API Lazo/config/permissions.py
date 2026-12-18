@@ -15,5 +15,6 @@ def require_roles(*roles: Role):
 
 
 solo_admin = require_roles(Role.admin)
+admin_o_empleado = require_roles(Role.admin, Role.empleado)
 solo_cliente = require_roles(Role.cliente)
 solo_repartidor = require_roles(Role.repartidor)

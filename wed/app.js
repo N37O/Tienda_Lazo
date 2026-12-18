@@ -31,6 +31,8 @@ const state = {
   notifications: [],
   adminOrders: [],
   couriers: [],
+  routes: [],
+  employees: [],
   customers: [],
   inventory: [],
   locations: [],
@@ -135,13 +137,13 @@ async function api(path, options = {}) {
 // Componentes compartidos por las pantallas de todos los perfiles.
 function brand() {
   return `<a class="brand" href="#" data-action="home">
-    <span class="brand-mark">L</span>
+    <img class="brand-logo" src="./image/logo_tienda_lazo.jpeg" alt="">
     <span class="brand-name">Súper Tienda Lazo<small>Fresco, fácil y cerca</small></span>
   </a>`;
 }
 
 function header(active = "") {
-  const roleName = { cliente: "Cliente", repartidor: "Repartidor", admin: "Administración" }[state.user?.role] || "";
+  const roleName = { cliente: "Cliente", repartidor: "Repartidor", admin: "Administración", empleado: "Empleado" }[state.user?.role] || "";
   let links = "";
   if (state.user?.role === "cliente") {
     links = `<button class="nav-link ${active === "store" ? "active" : ""}" data-action="client-tab" data-tab="store">Tienda</button>
@@ -151,6 +153,8 @@ function header(active = "") {
     links = `<button class="nav-link active" data-action="courier-home">Mi jornada</button>`;
   } else if (state.user?.role === "admin") {
     links = `<button class="nav-link active" data-action="admin-tab" data-tab="home">Panel de control</button>`;
+  } else if (state.user?.role === "empleado") {
+    links = `<button class="nav-link active" data-action="admin-tab" data-tab="orders">Panel operativo</button>`;
   }
   return `<header class="topbar">${brand()}<nav class="nav-links">${links}</nav>
     <div class="top-actions"><span class="user-chip">${escapeHtml(state.user?.full_name || "")}<small>${roleName}</small></span>
@@ -368,6 +372,8 @@ function renderClient() {
 const adminItems = [
   ["home", "⌂", "Resumen"],
   ["orders", "▤", "Pedidos"],
+  ["routes", "⌖", "Rutas"],
+  ["employees", "♟", "Empleados"],
   ["products", "◈", "Productos"],
   ["categories", "▦", "Categorías"],
   ["inventory", "▥", "Inventario"],
@@ -380,7 +386,10 @@ const adminItems = [
 
 // Componentes visuales reutilizados por el panel de administracion.
 function adminNav() {
-  return `<aside class="card side-nav"><div class="side-label">Gestión de tienda</div>${adminItems.map(([id, icon, label]) =>
+  const items = state.user.role === "empleado"
+    ? adminItems.filter(([id]) => ["orders", "routes", "couriers", "locations"].includes(id))
+    : adminItems;
+  return `<aside class="card side-nav"><div class="side-label">${state.user.role === "empleado" ? "Operación" : "Gestión de tienda"}</div>${items.map(([id, icon, label]) =>
     `<button class="nav-link ${state.adminTab === id ? "active" : ""}" data-action="admin-tab" data-tab="${id}"><span>${icon}</span>${label}</button>`
   ).join("")}</aside>`;
 }
@@ -414,14 +423,70 @@ function adminOrdersTable() {
       const canAssign = ["confirmado", "preparando"].includes(order.status);
       return `<tr><td><strong>#${order.id}</strong><br><span class="muted">${dateTime(order.created_at)}</span></td>
         <td>${escapeHtml(order.customer?.full_name || "—")}<br><span class="muted">${escapeHtml(order.delivery_address)}</span></td>
-        <td>${statusBadge(order.status)}<br><span class="muted">${escapeHtml(order.courier?.full_name || "Sin repartidor")}</span></td>
+        <td>${statusBadge(order.status)}<br><strong>${escapeHtml(order.delivery_route?.name || "Sin ruta")}</strong><br>
+          <span class="muted">${order.delivery_route ? `Entrega: ${escapeHtml(deliveryDayName(order.delivery_route.delivery_day))}` : "Sin ruta asignada"} · ${escapeHtml(order.courier?.full_name || "Sin repartidor")}</span></td>
         <td><strong>${money(order.total)}</strong></td>
         <td><div class="table-actions">
           ${next.length ? `<select id="status-${order.id}" aria-label="Nuevo estado">${next.map((s) => `<option value="${s}">${escapeHtml(statusNames[s])}</option>`).join("")}</select><button class="button small-button" data-action="admin-status" data-id="${order.id}">Guardar</button>` : ""}
-          ${canAssign ? `<select id="courier-${order.id}" aria-label="Repartidor"><option value="">Asignar...</option>${state.couriers.filter((c) => c.is_active).map((c) => `<option value="${c.id}">${escapeHtml(c.full_name)}</option>`).join("")}</select><button class="button secondary small-button" data-action="assign-order" data-id="${order.id}">Asignar</button>` : ""}
+          ${canAssign ? `<select id="route-${order.id}" aria-label="Ruta de entrega"><option value="">Selecciona ruta...</option>${state.routes.map((route) => `<option value="${route.id}" ${route.id === order.delivery_route?.id ? "selected" : ""}>${escapeHtml(route.name)} · ${escapeHtml(route.delivery_day)}</option>`).join("")}</select>
+            <select id="courier-${order.id}" aria-label="Repartidor">${routeCourierOptions(order.delivery_route?.id, order.courier?.id)}</select>
+            <button class="button secondary small-button" data-action="assign-order" data-id="${order.id}">Asignar</button>` : ""}
         </div></td></tr>`;
     }).join("")}
   </tbody></table></div>`;
+}
+
+function routeCourierOptions(routeId, selectedCourierId = null) {
+  const route = state.routes.find((item) => item.id === Number(routeId));
+  if (!route) return `<option value="">Selecciona una ruta primero</option>`;
+  const couriers = route.couriers.filter((courier) => courier.is_active);
+  return `<option value="">Selecciona repartidor...</option>${couriers.map((courier) =>
+    `<option value="${courier.id}" ${courier.id === Number(selectedCourierId) ? "selected" : ""}>${escapeHtml(courier.full_name)}</option>`
+  ).join("")}`;
+}
+
+const deliveryDays = ["lunes", "martes", "miercoles", "jueves", "viernes", "sabado", "domingo"];
+const deliveryDayLabels = ["Lunes", "Martes", "Miércoles", "Jueves", "Viernes", "Sábado", "Domingo"];
+
+function routeDayOptions(selectedDay = "lunes") {
+  return deliveryDays.map((day, index) =>
+    `<option value="${day}" ${day === selectedDay ? "selected" : ""}>${deliveryDayLabels[index]}</option>`
+  ).join("");
+}
+
+function deliveryDayName(day) {
+  const index = deliveryDays.indexOf(day);
+  return index < 0 ? day : deliveryDayLabels[index];
+}
+
+function currentDeliveryDay() {
+  const englishDay = new Intl.DateTimeFormat("en-US", {
+    timeZone: "America/El_Salvador",
+    weekday: "long",
+  }).format(new Date()).toLowerCase();
+  const dayIndex = ["monday", "tuesday", "wednesday", "thursday", "friday", "saturday", "sunday"].indexOf(englishDay);
+  return deliveryDays[dayIndex];
+}
+
+function routeCourierCheckboxes(selectedIds = []) {
+  const activeCouriers = state.couriers.filter((courier) => courier.is_active);
+  if (!activeCouriers.length) return `<span class="muted small">Primero registra un repartidor activo.</span>`;
+  return activeCouriers.map((courier) =>
+    `<label class="route-courier-option"><input type="checkbox" name="courier_ids" value="${courier.id}" ${selectedIds.includes(courier.id) ? "checked" : ""}>${escapeHtml(courier.full_name)}</label>`
+  ).join("");
+}
+
+function routeTable() {
+  if (!state.routes.length) return `<div class="empty">Aún no hay rutas de entrega.</div>`;
+  return `<div class="route-list">${state.routes.map((route) => `<form class="card route-editor" data-route-form="${route.id}">
+    <div class="route-editor-heading"><strong>${escapeHtml(route.name)}</strong><span class="badge">${escapeHtml(route.delivery_day)}</span></div>
+    <div class="route-editor-fields"><div class="form-field"><label>Nombre de la ruta</label><input name="name" required minlength="2" maxlength="80" value="${escapeHtml(route.name)}"></div>
+      <div class="form-field"><label>Día de entrega</label><select name="delivery_day" required>${routeDayOptions(route.delivery_day)}</select></div></div>
+    <fieldset class="route-couriers"><legend>Repartidores asignados</legend>${routeCourierCheckboxes(route.couriers.map((courier) => courier.id))}</fieldset>
+    <div class="table-actions"><button class="button small-button" type="submit">Guardar cambios</button>
+      <button class="button danger small-button" type="button" data-action="delete-route" data-id="${route.id}">Eliminar ruta</button>
+      <span class="muted small">${route.couriers.length} repartidor(es) asignado(s)</span></div>
+  </form>`).join("")}</div>`;
 }
 
 function productTable() {
@@ -458,10 +523,20 @@ function categoryTable() {
 
 function courierTable() {
   if (!state.couriers.length) return `<div class="empty">No hay repartidores registrados.</div>`;
-  return `<div class="table-wrap"><table><thead><tr><th>Repartidor</th><th>Teléfono</th><th>Estado</th><th>Acción</th></tr></thead><tbody>
+  const canManage = state.user.role === "admin";
+  return `<div class="table-wrap"><table><thead><tr><th>Repartidor</th><th>Teléfono</th><th>Estado</th>${canManage ? "<th>Acción</th>" : ""}</tr></thead><tbody>
     ${state.couriers.map((courier) => `<tr><td><strong>${escapeHtml(courier.full_name)}</strong><br><span class="muted">${escapeHtml(courier.email)}</span></td>
       <td>${escapeHtml(courier.phone || "—")}</td><td>${courier.is_active ? `<span class="badge entregado">Activo</span>` : `<span class="badge cancelado">Inactivo</span>`}</td>
-      <td><button class="button ${courier.is_active ? "danger" : "secondary"} small-button" data-action="toggle-user" data-id="${courier.id}" data-active="${courier.is_active}">${courier.is_active ? "Desactivar" : "Activar"}</button></td></tr>`).join("")}
+      ${canManage ? `<td><button class="button ${courier.is_active ? "danger" : "secondary"} small-button" data-action="toggle-user" data-id="${courier.id}" data-active="${courier.is_active}">${courier.is_active ? "Desactivar" : "Activar"}</button></td>` : ""}</tr>`).join("")}
+  </tbody></table></div>`;
+}
+
+function employeeTable() {
+  if (!state.employees.length) return `<div class="empty">Aún no hay cuentas de empleados.</div>`;
+  return `<div class="table-wrap"><table><thead><tr><th>Empleado</th><th>Teléfono</th><th>Estado</th><th>Acción</th></tr></thead><tbody>
+    ${state.employees.map((employee) => `<tr><td><strong>${escapeHtml(employee.full_name)}</strong><br><span class="muted">${escapeHtml(employee.email)}</span></td>
+      <td>${escapeHtml(employee.phone || "—")}</td><td>${employee.is_active ? `<span class="badge entregado">Activo</span>` : `<span class="badge cancelado">Inactivo</span>`}</td>
+      <td><button class="button ${employee.is_active ? "danger" : "secondary"} small-button" data-action="toggle-user" data-id="${employee.id}" data-active="${employee.is_active}">${employee.is_active ? "Desactivar" : "Activar"}</button></td></tr>`).join("")}
   </tbody></table></div>`;
 }
 
@@ -504,7 +579,7 @@ function reportMarkup() {
     <article class="card stat-card"><span class="stat-label">Entregas completadas</span><div class="stat-value">${deliveries.total_deliveries || 0}</div></article>
   </div>
   <div class="split-grid"><section class="card panel"><div class="panel-head"><h3>Ventas por día</h3></div><div class="panel-body">
-    ${(sales.by_day || []).length ? sales.by_day.map((day) => `<div style="margin-bottom:13px"><div style="display:flex;justify-content:space-between;font-size:10px;margin-bottom:5px"><span>${escapeHtml(day.day)}</span><strong>${money(day.total)} · ${day.orders} pedidos</strong></div><div style="height:7px;border-radius:10px;background:#edf2ed"><div style="height:100%;width:${Math.max(3, day.total / maxTotal * 100)}%;border-radius:10px;background:var(--green)"></div></div></div>`).join("") : `<p class="muted small">Sin ventas para el período.</p>`}
+    ${(sales.by_day || []).length ? sales.by_day.map((day) => `<div style="margin-bottom:13px"><div style="display:flex;justify-content:space-between;font-size:10px;margin-bottom:5px"><span>${escapeHtml(day.day)}</span><strong>${money(day.total)} · ${day.orders} pedidos</strong></div><div style="height:7px;border-radius:10px;background:var(--blue-soft)"><div style="height:100%;width:${Math.max(3, day.total / maxTotal * 100)}%;border-radius:10px;background:var(--blue)"></div></div></div>`).join("") : `<p class="muted small">Sin ventas para el período.</p>`}
   </div></section><section class="card panel"><div class="panel-head"><h3>Productos más vendidos</h3></div><div class="panel-body">
     ${(sales.top_products || []).length ? `<div class="table-wrap"><table><thead><tr><th>Producto</th><th>Unidades</th><th>Ventas</th></tr></thead><tbody>${sales.top_products.map((item) => `<tr><td>${escapeHtml(item.product_name)}</td><td>${item.units}</td><td>${money(item.revenue)}</td></tr>`).join("")}</tbody></table></div>` : `<p class="muted small">Aún no hay productos vendidos.</p>`}
   </div></section></div>
@@ -518,6 +593,23 @@ function adminPageContent() {
   if (state.adminTab === "orders") {
     return `<div class="dashboard-title"><div><span class="eyebrow">Operación</span><h1>Pedidos</h1><p>Confirma compras, cambia su estado y asigna repartidores.</p></div><button class="button secondary small-button" data-action="refresh-admin">Actualizar</button></div>${panel("Pedidos recientes", `<div class="panel-body">${adminOrdersTable()}</div>`)}`;
   }
+  if (state.adminTab === "routes") {
+    return `<div class="dashboard-title"><div><span class="eyebrow">Logística</span><h1>Rutas de entrega</h1><p>Define el día de entrega y los repartidores autorizados para cada ruta.</p></div><button class="button secondary small-button" data-action="refresh-admin">Actualizar</button></div>
+      ${panel("Crear ruta", `<form class="inline-form route-create-form" id="route-form"><div class="form-field wide"><label>Nombre</label><input name="name" required minlength="2" maxlength="80" placeholder="Ej. Bolívar"></div>
+        <div class="form-field"><label>Día de entrega</label><select name="delivery_day" required>${routeDayOptions()}</select></div>
+        <fieldset class="route-couriers"><legend>Repartidores asignados</legend>${routeCourierCheckboxes()}</fieldset>
+        <button class="button" type="submit">Crear ruta</button></form>`)}
+      ${panel("Rutas registradas", `<div class="panel-body">${routeTable()}</div>`)}`;
+  }
+  if (state.adminTab === "employees") {
+    return `<div class="dashboard-title"><div><span class="eyebrow">Equipo de tienda</span><h1>Empleados</h1><p>Crea una cuenta individual para cada persona. Tendrán acceso operativo, sin permisos de administración de cuentas o configuración.</p></div><button class="button secondary small-button" data-action="refresh-admin">Actualizar</button></div>
+      ${panel("Crear cuenta de empleado", `<form class="inline-form" id="employee-form"><div class="form-field wide"><label>Nombre completo</label><input name="full_name" required minlength="2" maxlength="120"></div>
+        <div class="form-field wide"><label>Correo</label><input type="email" name="email" required></div>
+        <div class="form-field"><label>Teléfono</label><input name="phone" maxlength="20"></div>
+        <div class="form-field"><label>Contraseña inicial</label><input type="password" name="password" required minlength="8"></div>
+        <button class="button" type="submit">Crear cuenta</button></form>`)}
+      ${panel("Cuentas registradas", `<div class="panel-body">${employeeTable()}</div>`)}`;
+  }
   if (state.adminTab === "products") {
     return `<div class="dashboard-title"><div><span class="eyebrow">Catálogo</span><h1>Productos</h1><p>Agrega productos, edita su información y actualiza existencias.</p></div></div>${panel("Agregar producto", productForm())}${panel("Catálogo actual", `<div class="panel-body">${productTable()}</div>`)}`;
   }
@@ -528,8 +620,9 @@ function adminPageContent() {
     return `<div class="dashboard-title"><div><span class="eyebrow">Control de existencias</span><h1>Inventario</h1><p>Revisa productos con pocas unidades disponibles.</p></div><button class="button secondary small-button" data-action="refresh-admin">Actualizar</button></div>${panel("Stock actual", `<div class="panel-body">${inventoryTable()}</div>`)}`;
   }
   if (state.adminTab === "couriers") {
-    return `<div class="dashboard-title"><div><span class="eyebrow">Equipo de entrega</span><h1>Repartidores</h1><p>Administra el equipo y revisa quién está compartiendo ubicación.</p></div><button class="button secondary small-button" data-action="admin-tab" data-tab="locations">Ver ubicaciones</button></div>
-      ${panel("Registrar repartidor", `<form class="inline-form" id="courier-form"><div class="form-field wide"><label>Nombre completo</label><input name="full_name" required minlength="2" maxlength="120"></div><div class="form-field wide"><label>Correo</label><input type="email" name="email" required></div><div class="form-field"><label>Teléfono</label><input name="phone" maxlength="20"></div><div class="form-field"><label>Contraseña inicial</label><input type="password" name="password" required minlength="8"></div><button class="button" type="submit">Crear cuenta</button></form>`)}
+    const canManage = state.user.role === "admin";
+    return `<div class="dashboard-title"><div><span class="eyebrow">Equipo de entrega</span><h1>Repartidores</h1><p>${canManage ? "Administra el equipo y revisa quién está compartiendo ubicación." : "Consulta el equipo disponible para las rutas y los pedidos."}</p></div><button class="button secondary small-button" data-action="admin-tab" data-tab="locations">Ver ubicaciones</button></div>
+      ${canManage ? panel("Registrar repartidor", `<form class="inline-form" id="courier-form"><div class="form-field wide"><label>Nombre completo</label><input name="full_name" required minlength="2" maxlength="120"></div><div class="form-field wide"><label>Correo</label><input type="email" name="email" required></div><div class="form-field"><label>Teléfono</label><input name="phone" maxlength="20"></div><div class="form-field"><label>Contraseña inicial</label><input type="password" name="password" required minlength="8"></div><button class="button" type="submit">Crear cuenta</button></form>`) : ""}
       ${panel("Equipo registrado", `<div class="panel-body">${courierTable()}</div>`)}`;
   }
   if (state.adminTab === "customers") {
@@ -562,7 +655,7 @@ function renderAdmin() {
     setTimeout(drawLocationsMap, 0);
     if (locationsRefreshTimer) clearInterval(locationsRefreshTimer);
     locationsRefreshTimer = setInterval(() => {
-      if (state.user?.role === "admin" && state.adminTab === "locations") {
+      if (["admin", "empleado"].includes(state.user?.role) && state.adminTab === "locations") {
           loadAdminTab("locations", false).then(renderAdmin).catch((error) => toast(errorText(error), "error"));
       }
     }, 20000);
@@ -574,11 +667,13 @@ function renderAdmin() {
 
 // Tarjeta de pedido y controles de trabajo para cada entrega del repartidor.
 function courierOrderCard(order) {
-  const canStart = order.status === "preparando";
+  const canStart = order.status === "preparando" && order.delivery_route?.delivery_day === currentDeliveryDay();
   const canDeliver = order.status === "en_camino";
   const mapUrl = `https://www.openstreetmap.org/?mlat=${order.delivery_latitude}&mlon=${order.delivery_longitude}#map=16/${order.delivery_latitude}/${order.delivery_longitude}`;
   return `<article class="card order-card"><div class="order-top"><div><h3>Pedido #${order.id}</h3><span class="muted small">${dateTime(order.assigned_at || order.created_at)}</span></div>${statusBadge(order.status)}</div>
-    <div class="order-items">${orderItemsText(order)}<br><strong>${escapeHtml(order.delivery_address)}</strong>${order.notes ? `<br>Nota: ${escapeHtml(order.notes)}` : ""}</div>
+    <div class="order-items">${orderItemsText(order)}<br><strong>${escapeHtml(order.delivery_address)}</strong>
+      <br><span class="muted">${order.delivery_route ? `Ruta: ${escapeHtml(order.delivery_route.name)} · Entrega: ${escapeHtml(deliveryDayName(order.delivery_route.delivery_day))}` : "Sin ruta asignada; consulta con administración."}</span>
+      ${order.notes ? `<br>Nota: ${escapeHtml(order.notes)}` : ""}</div>
     <div class="order-footer"><div><strong>${money(order.total)}</strong><div class="muted small">Cliente: ${escapeHtml(order.customer?.full_name || "—")}</div></div><div class="table-actions">
       <a class="button secondary small-button" href="${mapUrl}" target="_blank" rel="noopener">Abrir mapa ↗</a>
       ${canStart ? `<button class="button small-button" data-action="start-delivery" data-id="${order.id}">Salir a entregar</button>` : ""}
@@ -621,6 +716,7 @@ function render() {
   if (state.user.role === "cliente") renderClient();
   else if (state.user.role === "repartidor") renderCourier();
   else if (state.user.role === "admin") renderAdmin();
+  else if (state.user.role === "empleado") renderAdmin();
   else {
     clearAuth();
     renderAuth();
@@ -634,7 +730,7 @@ function setSession(result) {
   localStorage.setItem("lazo_token", state.token);
   localStorage.setItem("lazo_user", JSON.stringify(state.user));
   state.clientTab = "store";
-  state.adminTab = "home";
+  state.adminTab = state.user.role === "empleado" ? "orders" : "home";
   state.courierShiftActive = localStorage.getItem(`lazo_shift_${state.user.id}`) === "true";
   closeTrackingSocket();
   loadRoleData().then(render).catch((error) => {
@@ -690,11 +786,14 @@ async function loadAdminTab(tab, shouldRender = true) {
     if (tab === "home" || tab === "orders") {
       state.adminOrders = await api("/admin/orders?limit=50");
       if (tab === "home") {
-        const [inventory, couriers] = await Promise.all([api("/admin/inventory?limit=200"), api("/admin/couriers")]);
+        const [inventory, couriers, routes] = await Promise.all([
+          api("/admin/inventory?limit=200"), api("/admin/couriers"), api("/admin/routes"),
+        ]);
         state.inventory = inventory;
         state.couriers = couriers;
+        state.routes = routes;
       } else {
-        state.couriers = await api("/admin/couriers");
+        [state.couriers, state.routes] = await Promise.all([api("/admin/couriers"), api("/admin/routes")]);
       }
     } else if (tab === "products" || tab === "categories") {
       const [products, categories] = await Promise.all([api("/products?limit=100"), api("/categories")]);
@@ -704,6 +803,10 @@ async function loadAdminTab(tab, shouldRender = true) {
       state.inventory = await api("/admin/inventory?limit=200");
     } else if (tab === "couriers") {
       [state.couriers, state.locations] = await Promise.all([api("/admin/couriers"), api("/admin/couriers/locations")]);
+    } else if (tab === "routes") {
+      [state.routes, state.couriers] = await Promise.all([api("/admin/routes"), api("/admin/couriers")]);
+    } else if (tab === "employees") {
+      state.employees = await api("/admin/employees");
     } else if (tab === "customers") {
       state.customers = await api("/admin/customers?limit=100");
     } else if (tab === "locations") {
@@ -724,6 +827,10 @@ async function loadAdminTab(tab, shouldRender = true) {
 async function loadRoleData() {
   if (state.user.role === "cliente") await loadClientData();
   if (state.user.role === "admin") await loadAdminTab("home", false);
+  if (state.user.role === "empleado") {
+    state.adminTab = "orders";
+    await loadAdminTab("orders", false);
+  }
   if (state.user.role === "repartidor") {
     state.courierOrders = await api(`/courier/orders?history=${state.courierHistory}`);
   }
@@ -889,6 +996,7 @@ function refreshCurrentRole() {
   if (!state.user) return;
   if (state.user.role === "cliente") loadClientData().then(render).catch((error) => toast(errorText(error), "error"));
   if (state.user.role === "admin") loadAdminTab(state.adminTab).catch((error) => toast(errorText(error), "error"));
+  if (state.user.role === "empleado") loadAdminTab(state.adminTab).catch((error) => toast(errorText(error), "error"));
   if (state.user.role === "repartidor") {
     api(`/courier/orders?history=${state.courierHistory}`).then((orders) => {
       state.courierOrders = orders;
@@ -978,6 +1086,31 @@ async function submitForm(form) {
     await loadAdminTab("couriers", false);
     renderAdmin();
     toast("Cuenta de repartidor creada.");
+  } else if (form.id === "employee-form") {
+    await api("/admin/employees", {
+      method: "POST",
+      body: { full_name: data.full_name, email: data.email, phone: data.phone || null, password: data.password },
+    });
+    await loadAdminTab("employees", false);
+    renderAdmin();
+    toast("Cuenta de empleado creada.");
+  } else if (form.id === "route-form" || form.dataset.routeForm) {
+    const payload = {
+      name: data.name,
+      delivery_day: data.delivery_day,
+      courier_ids: [...form.querySelectorAll('input[name="courier_ids"]:checked')].map((input) => Number(input.value)),
+    };
+    if (form.dataset.routeForm) {
+      await api(`/admin/routes/${form.dataset.routeForm}`, { method: "PUT", body: payload });
+      await loadAdminTab("routes", false);
+      renderAdmin();
+      toast("Ruta actualizada.");
+    } else {
+      await api("/admin/routes", { method: "POST", body: payload });
+      await loadAdminTab("routes", false);
+      renderAdmin();
+      toast("Ruta creada.");
+    }
   } else if (form.id === "report-form") {
     const query = new URLSearchParams();
     if (data.date_from) query.set("date_from", data.date_from);
@@ -1038,7 +1171,8 @@ document.addEventListener("submit", async (event) => {
   if (form.id === "checkout-form" || form.id === "login-form" || form.id === "register-form" ||
       form.id === "forgot-password-form" || form.id === "reset-password-form" ||
       form.id === "category-form" || form.id === "product-form" || form.id === "courier-form" ||
-      form.id === "report-form" || form.id === "edit-product-form" || form.dataset.stockForm) {
+      form.id === "report-form" || form.id === "edit-product-form" || form.dataset.stockForm ||
+      form.id === "route-form" || form.dataset.routeForm || form.id === "employee-form") {
     event.preventDefault();
     try {
       await submitForm(form);
@@ -1054,6 +1188,14 @@ document.addEventListener("input", (event) => {
     state.search = event.target.value;
     renderProductGrid();
   }
+});
+
+document.addEventListener("change", (event) => {
+  const select = event.target;
+  if (!select.id.startsWith("route-")) return;
+  const orderId = select.id.slice("route-".length);
+  const courierSelect = document.querySelector(`#courier-${orderId}`);
+  if (courierSelect) courierSelect.innerHTML = routeCourierOptions(select.value);
 });
 
 // Acciones de botones y enlaces: llama a la API, actualiza el estado y vuelve a dibujar.
@@ -1182,10 +1324,21 @@ document.addEventListener("click", async (event) => {
     } else if (action === "assign-order") {
       const select = document.querySelector(`#courier-${id}`);
       if (!select?.value) throw new Error("Selecciona un repartidor.");
-      await api(`/admin/orders/${id}/assign`, { method: "POST", body: { courier_id: Number(select.value) } });
+      const routeId = document.querySelector(`#route-${id}`)?.value;
+      if (!routeId) throw new Error("Selecciona una ruta de entrega.");
+      await api(`/admin/orders/${id}/assign`, {
+        method: "POST",
+        body: { courier_id: Number(select.value), route_id: Number(routeId) },
+      });
       await loadAdminTab(state.adminTab, false);
       renderAdmin();
       toast("Pedido asignado al repartidor.");
+    } else if (action === "delete-route") {
+      if (!window.confirm("¿Eliminar esta ruta de entrega?")) return;
+      await api(`/admin/routes/${id}`, { method: "DELETE" });
+      await loadAdminTab("routes", false);
+      renderAdmin();
+      toast("Ruta eliminada.");
     } else if (action === "edit-product") {
       state.editProduct = state.products.find((product) => product.id === id) || null;
       renderAdmin();

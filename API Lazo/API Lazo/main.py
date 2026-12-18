@@ -3,11 +3,11 @@ from contextlib import asynccontextmanager
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
-from config.db import Base, engine, ensure_database
+from config.db import Base, engine, ensure_database, ensure_employee_role
 from config.settings import settings
 
 # Importar los modelos registra las tablas en Base.metadata
-from models import carrito, categoria, jornada, notificacion, password_reset, pedido, producto, ubicacion, usuario  # noqa: F401
+from models import carrito, categoria, jornada, notificacion, password_reset, pedido, producto, ruta, ubicacion, usuario  # noqa: F401
 from routers import (
     admin_router, carrito_router, categoria_router, notificacion_router, pedido_router,
     producto_router, reporte_router, repartidor_router, tracking_router, usuario_router,
@@ -19,6 +19,7 @@ from services.usuario_service import seed_admin
 async def lifespan(_: FastAPI):
     ensure_database()
     Base.metadata.create_all(engine)  # en producción: usar Alembic
+    ensure_employee_role()
     seed_admin()
     yield
 

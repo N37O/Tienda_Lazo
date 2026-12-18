@@ -29,6 +29,10 @@ def create_courier(db: Session, data: UserCreate) -> User:
     return _create(db, data, Role.repartidor)
 
 
+def create_employee(db: Session, data: UserCreate) -> User:
+    return _create(db, data, Role.empleado)
+
+
 def login(db: Session, email: str, password: str) -> TokenOut:
     user = db.scalar(select(User).where(User.email == email.strip().lower()))
     if not user or not verify_password(password, user.hashed_password):

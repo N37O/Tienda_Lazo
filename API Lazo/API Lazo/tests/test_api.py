@@ -27,6 +27,47 @@ def login(client, email, password):
 def test_full_flow(client):
     admin = login(client, "admin@test.com", "Admin12345")
 
+    employee_data = {
+        "email": "empleado@test.com", "full_name": "Empleado Tienda",
+        "phone": "+50370002222", "password": "Trabajo123",
+    }
+    employee_response = client.post("/admin/employees", json=employee_data, headers=admin)
+    assert employee_response.status_code == 201, employee_response.text
+    employee = employee_response.json()
+    assert employee["role"] == "empleado"
+    staff = login(client, employee_data["email"], employee_data["password"])
+    assert client.get("/admin/orders", headers=staff).status_code == 200
+    assert client.get("/admin/routes", headers=staff).status_code == 200
+    assert client.get("/admin/couriers", headers=staff).status_code == 200
+    assert client.get("/admin/couriers/locations", headers=staff).status_code == 200
+    staff_route = client.post("/admin/routes", headers=staff, json={
+        "name": "Ruta del empleado", "delivery_day": "viernes",
+    })
+    assert staff_route.status_code == 201, staff_route.text
+    assert client.put(f"/admin/routes/{staff_route.json()['id']}", headers=staff, json={
+        "name": "Ruta del empleado", "delivery_day": "sabado",
+    }).status_code == 200
+    assert client.delete(f"/admin/routes/{staff_route.json()['id']}", headers=staff).status_code == 204
+    assert client.get("/admin/employees", headers=admin).json()[0]["id"] == employee["id"]
+    assert client.get("/admin/employees", headers=staff).status_code == 403
+    assert client.post("/admin/employees", json=employee_data, headers=staff).status_code == 403
+    assert client.post("/admin/couriers", json={
+        "email": "not-allowed@test.com", "full_name": "No autorizado", "password": "Trabajo123",
+    }, headers=staff).status_code == 403
+    assert client.get("/admin/customers", headers=staff).status_code == 403
+    assert client.get("/admin/inventory", headers=staff).status_code == 403
+    assert client.get("/admin/reports/sales", headers=staff).status_code == 403
+    assert client.post("/categories", json={"name": "No permitido"}, headers=staff).status_code == 403
+    assert client.patch(f"/admin/users/{employee['id']}/active", headers=admin, json={
+        "is_active": False,
+    }).status_code == 200
+    assert client.post("/auth/login", data={
+        "username": employee_data["email"], "password": employee_data["password"],
+    }).status_code == 403
+    assert client.patch(f"/admin/users/{employee['id']}/active", headers=admin, json={
+        "is_active": True,
+    }).status_code == 200
+
     # catálogo
     cat = client.post("/categories", json={"name": "Lácteos"}, headers=admin).json()
     prod = client.post("/products", headers=admin, json={
@@ -73,20 +114,65 @@ def test_full_flow(client):
     c = {"email": "rep@test.com", "full_name": "Luis Repartidor", "phone": "+50370001111", "password": "Reparto123"}
     courier = client.post("/admin/couriers", json=c, headers=admin).json()
     rep = login(client, "rep@test.com", "Reparto123")
+    from models.ruta import DeliveryDay, current_delivery_day
+
+    delivery_day = current_delivery_day()
+    route_response = client.post("/admin/routes", headers=admin, json={
+        "name": "Bolívar", "delivery_day": delivery_day.value, "courier_ids": [courier["id"]],
+    })
+    assert route_response.status_code == 201, route_response.text
+    route = route_response.json()
+    assert route["couriers"][0]["id"] == courier["id"]
+    other_courier = client.post("/admin/couriers", headers=admin, json={
+        "email": "otro-rep@test.com", "full_name": "Otro Repartidor", "password": "Reparto123",
+    }).json()
+    assert client.get(f"/admin/routes/{route['id']}", headers=admin).json()["name"] == "Bolívar"
+    assert len(client.get("/admin/routes", headers=admin).json()) == 1
+    assert client.get("/admin/routes", headers=cli).status_code == 403
+    assert client.post("/admin/routes", headers=admin, json={
+        "name": "bolívar", "delivery_day": delivery_day.value,
+    }).status_code == 409
+    temporary_route = client.post("/admin/routes", headers=admin, json={
+        "name": "Temporal", "delivery_day": delivery_day.value,
+    }).json()
+    assert client.put(f"/admin/routes/{temporary_route['id']}", headers=admin, json={
+        "name": "Temporal actualizada", "delivery_day": delivery_day.value,
+        "courier_ids": [courier["id"]],
+    }).status_code == 200
+    assert client.delete(f"/admin/routes/{temporary_route['id']}", headers=admin).status_code == 204
 
     # flujo admin
     assert client.post(f"/admin/orders/{oid}/status", json={"status": "preparando"}, headers=admin).status_code == 409
     assert client.post(f"/admin/orders/{oid}/status", json={"status": "confirmado"}, headers=admin).status_code == 200
-    assert client.post(f"/admin/orders/{oid}/assign", json={"courier_id": courier["id"]}, headers=admin).status_code == 409  # sin jornada
+    assign_data = {"courier_id": courier["id"], "route_id": route["id"]}
+    assert client.post(f"/admin/orders/{oid}/assign", headers=admin, json={
+        "courier_id": other_courier["id"], "route_id": route["id"],
+    }).status_code == 409
+    assert client.post(f"/admin/orders/{oid}/assign", json=assign_data, headers=admin).status_code == 409  # sin jornada
     assert client.post("/courier/location", json={"latitude": 13.7, "longitude": -89.2}, headers=rep).status_code == 409
     assert client.post("/courier/shift/start", headers=rep).status_code == 201
     assert client.post("/courier/shift/start", headers=rep).status_code == 409
-    assert client.post(f"/admin/orders/{oid}/assign", json={"courier_id": courier["id"]}, headers=admin).status_code == 200
-    client.post(f"/admin/orders/{oid}/status", json={"status": "preparando"}, headers=admin)
+    assigned = client.post(f"/admin/orders/{oid}/assign", json=assign_data, headers=admin)
+    assert assigned.status_code == 200, assigned.text
+    assert assigned.json()["delivery_route"]["id"] == route["id"]
+    client.post(f"/admin/orders/{oid}/status", json={"status": "preparando"}, headers=staff)
 
     assert client.post("/courier/location", json={"latitude": 91, "longitude": 0}, headers=rep).status_code == 422
     assert client.post("/courier/location", json={"latitude": 13.69, "longitude": -89.22}, headers=rep).status_code == 204
+    other_day = list(DeliveryDay)[(list(DeliveryDay).index(delivery_day) + 1) % 7]
+    changed_route = client.put(f"/admin/routes/{route['id']}", headers=admin, json={
+        "name": route["name"], "delivery_day": other_day.value, "courier_ids": [courier["id"]],
+    })
+    assert changed_route.status_code == 200
+    assert client.post(f"/courier/orders/{oid}/start", headers=rep).status_code == 409
+    assert client.put(f"/admin/routes/{route['id']}", headers=admin, json={
+        "name": route["name"], "delivery_day": delivery_day.value, "courier_ids": [courier["id"]],
+    }).status_code == 200
     assert client.post(f"/courier/orders/{oid}/start", headers=rep).status_code == 200
+    assert client.put(f"/admin/routes/{route['id']}", headers=admin, json={
+        "name": route["name"], "delivery_day": delivery_day.value, "courier_ids": [],
+    }).status_code == 409
+    assert client.delete(f"/admin/routes/{route['id']}", headers=admin).status_code == 409
 
     # seguimiento del cliente
     tr = client.get(f"/orders/{oid}/tracking", headers=cli).json()

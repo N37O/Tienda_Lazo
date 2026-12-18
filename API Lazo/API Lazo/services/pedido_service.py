@@ -8,6 +8,7 @@ from models.carrito import CartItem
 from models.jornada import CourierShift
 from models.pedido import CheckoutIn, Order, OrderItem, OrderStatus
 from models.producto import Product
+from models.ruta import DeliveryRoute, is_courier_assigned
 from models.usuario import Role, User
 from services.notificacion_service import notify, notify_admins
 from config.db import utcnow
@@ -112,16 +113,22 @@ def admin_change_status(db: Session, order_id: int, status: str) -> Order:
     return order
 
 
-def assign_courier(db: Session, order_id: int, courier_id: int) -> Order:
+def assign_courier(db: Session, order_id: int, courier_id: int, route_id: int) -> Order:
     order = get_order_or_404(db, order_id)
     if order.status not in (OrderStatus.confirmado, OrderStatus.preparando):
         raise HTTPException(409, "Solo se asignan pedidos 'confirmado' o 'preparando'")
+    route = db.get(DeliveryRoute, route_id)
+    if not route:
+        raise HTTPException(404, "Ruta no encontrada")
     courier = db.get(User, courier_id)
     if not courier or courier.role != Role.repartidor or not courier.is_active:
         raise HTTPException(404, "Repartidor no encontrado o inactivo")
+    if not is_courier_assigned(route, courier.id):
+        raise HTTPException(409, "El repartidor no está asignado a esta ruta")
     if not get_open_shift(db, courier.id):
         raise HTTPException(409, "El repartidor no tiene jornada iniciada")
     order.courier_id = courier.id
+    order.delivery_route = route
     order.assigned_at = utcnow()
     notify(db, courier.id, f"Se te asignó el pedido #{order.id}: {order.delivery_address}", order.id)
     notify(db, order.customer_id, f"Tu pedido #{order.id} fue asignado a {courier.full_name}.", order.id)

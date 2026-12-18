@@ -1,7 +1,7 @@
 import re
 from datetime import datetime, timezone
 
-from sqlalchemy import create_engine, text
+from sqlalchemy import create_engine, inspect, text
 from sqlalchemy.engine import URL, make_url
 from sqlalchemy.exc import OperationalError
 from sqlalchemy.orm import DeclarativeBase, sessionmaker
@@ -65,3 +65,18 @@ def ensure_database() -> None:
         ) from exc
     finally:
         server_engine.dispose()
+
+
+def ensure_employee_role() -> None:
+    """Adds the employee value to the existing MySQL users.role enum."""
+    if DB_URL.get_backend_name() != "mysql":
+        return
+    columns = inspect(engine).get_columns("users")
+    role_column = next((column for column in columns if column["name"] == "role"), None)
+    if role_column is None or "empleado" in getattr(role_column["type"], "enums", []):
+        return
+    with engine.begin() as conn:
+        conn.execute(text(
+            "ALTER TABLE users MODIFY COLUMN role "
+            "ENUM('cliente', 'repartidor', 'admin', 'empleado') NOT NULL DEFAULT 'cliente'"
+        ))

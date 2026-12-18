@@ -14,6 +14,7 @@ class Role(str, enum.Enum):
     cliente = "cliente"
     repartidor = "repartidor"
     admin = "admin"
+    empleado = "empleado"
 
 
 class User(Base):

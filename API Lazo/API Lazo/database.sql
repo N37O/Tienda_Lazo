@@ -10,7 +10,7 @@ CREATE TABLE IF NOT EXISTS users (
     full_name VARCHAR(120) NOT NULL,
     phone VARCHAR(20) NULL,
     hashed_password VARCHAR(255) NOT NULL,
-    role ENUM('cliente', 'repartidor', 'admin') NOT NULL DEFAULT 'cliente',
+    role ENUM('cliente', 'repartidor', 'admin', 'empleado') NOT NULL DEFAULT 'cliente',
     is_active BOOLEAN NOT NULL DEFAULT TRUE,
     created_at DATETIME NOT NULL,
     PRIMARY KEY (id),
@@ -90,6 +90,35 @@ CREATE TABLE IF NOT EXISTS orders (
         FOREIGN KEY (customer_id) REFERENCES users (id),
     CONSTRAINT fk_orders_courier
         FOREIGN KEY (courier_id) REFERENCES users (id)
+) ENGINE=InnoDB;
+
+CREATE TABLE IF NOT EXISTS delivery_routes (
+    id INT NOT NULL AUTO_INCREMENT,
+    name VARCHAR(80) NOT NULL,
+    delivery_day ENUM('lunes', 'martes', 'miercoles', 'jueves', 'viernes', 'sabado', 'domingo') NOT NULL,
+    PRIMARY KEY (id),
+    UNIQUE KEY ix_delivery_routes_name (name)
+) ENGINE=InnoDB;
+
+CREATE TABLE IF NOT EXISTS delivery_route_couriers (
+    route_id INT NOT NULL,
+    courier_id INT NOT NULL,
+    PRIMARY KEY (route_id, courier_id),
+    CONSTRAINT fk_delivery_route_couriers_route
+        FOREIGN KEY (route_id) REFERENCES delivery_routes (id) ON DELETE CASCADE,
+    CONSTRAINT fk_delivery_route_couriers_courier
+        FOREIGN KEY (courier_id) REFERENCES users (id) ON DELETE CASCADE
+) ENGINE=InnoDB;
+
+CREATE TABLE IF NOT EXISTS order_delivery_routes (
+    order_id INT NOT NULL,
+    route_id INT NOT NULL,
+    PRIMARY KEY (order_id),
+    KEY ix_order_delivery_routes_route_id (route_id),
+    CONSTRAINT fk_order_delivery_routes_order
+        FOREIGN KEY (order_id) REFERENCES orders (id) ON DELETE RESTRICT,
+    CONSTRAINT fk_order_delivery_routes_route
+        FOREIGN KEY (route_id) REFERENCES delivery_routes (id) ON DELETE RESTRICT
 ) ENGINE=InnoDB;
 
 CREATE TABLE IF NOT EXISTS cart_items (

@@ -1,7 +1,7 @@
 # Súper Tienda Lazo – API de pedidos en línea
 
 API REST + WebSocket en **Python / FastAPI** (SQLAlchemy 2, **MySQL**, Pydantic v2, JWT).
-Perfiles: **cliente**, **repartidor** y **administrador**.
+Perfiles: **cliente**, **repartidor**, **empleado** (operativo) y **administrador**.
 
 ## Estructura
 ```
@@ -12,7 +12,7 @@ config/
   security.py                 crear/leer tokens JWT
   security_Dependencia.py     usuario autenticado (Bearer)
   session_Dependencia.py      sesión de base de datos
-  permissions.py              solo_admin / solo_cliente / solo_repartidor
+  permissions.py              solo_admin / admin_o_empleado / solo_cliente / solo_repartidor
 lib/
   pwd.py                      hash y verificación de contraseñas
   tipos.py                    tipos Pydantic compartidos (Money, Latitude…)
@@ -71,7 +71,15 @@ El login incluye **¿Olvidaste tu contraseña?**. La API envía un enlace de un 
 | Seguimiento | `GET /orders/{id}/tracking`, WS `/ws/orders/{id}/tracking?token=JWT` |
 | Notificaciones | `GET /notifications`, `POST /notifications/{id}/read` |
 | Repartidor | `/courier/shift/start|end`, `/courier/location`, `/courier/orders`, `…/start|deliver` |
-| Admin | `/admin/orders`, `…/status`, `…/assign`, `/admin/couriers`, `/admin/couriers/locations`, `/admin/customers`, `/admin/inventory` |
+| Admin | `/admin/orders`, `…/status`, `…/assign`, `/admin/routes`, `/admin/couriers`, `/admin/couriers/locations`, `/admin/employees`, `/admin/customers`, `/admin/inventory` |
 | Reportes | `GET /admin/reports/sales`, `GET /admin/reports/deliveries` |
 
 Flujo: `pendiente → confirmado → preparando → en_camino → entregado` (o `cancelado`, que devuelve stock).
+
+## Rutas de entrega
+El administrador gestiona rutas desde **Panel de control → Rutas**. Cada ruta tiene un día semanal y uno o varios repartidores. Al asignar un pedido, el administrador selecciona una ruta y un repartidor que pertenezca a ella. La API solo permite iniciar la entrega en el día configurado (hora de El Salvador, UTC−6) y conserva la ruta en el pedido; una ruta vinculada a pedidos no se puede eliminar.
+
+La API crea las tablas de rutas al iniciar. Si se crea la base manualmente, `database.sql` incluye `delivery_routes`, `delivery_route_couriers` y `order_delivery_routes`.
+
+## Cuentas de empleados
+El administrador crea una cuenta individual por persona desde **Panel de control → Empleados**. Los empleados pueden gestionar pedidos y rutas y consultar repartidores y ubicaciones; no pueden administrar cuentas, clientes, inventario, catálogo ni reportes. Al iniciar, la API actualiza automáticamente el `ENUM` de MySQL existente para admitir el rol `empleado`.

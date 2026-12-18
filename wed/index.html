@@ -4,11 +4,12 @@
     <!-- Metadatos de idioma, vista movil y apariencia de la pestana del navegador. -->
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1">
-    <meta name="theme-color" content="#174b38">
+    <meta name="theme-color" content="#0044CC">
     <meta name="description" content="Compra en línea en Súper Tienda Lazo y sigue tu pedido hasta la puerta de tu casa.">
     <title>Súper Tienda Lazo</title>
     <!-- Leaflet dibuja los mapas; los estilos y la logica del sitio viven en archivos locales. -->
     <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css">
+    <link rel="icon" type="image/jpeg" href="./image/logo_tienda_lazo.jpeg">
     <link rel="stylesheet" href="./styles.css">
     <script defer src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
     <script defer src="./app.js"></script>
@@ -16,7 +17,7 @@
   <body>
     <!-- app es el punto donde JavaScript dibuja la tienda y los paneles. -->
     <div id="app">
-      <div class="boot-screen"><span class="brand-mark">L</span><p>Preparando tu tienda...</p></div>
+      <div class="boot-screen"><img class="brand-logo" src="./image/logo_tienda_lazo.jpeg" alt=""><p>Preparando tu tienda...</p></div>
     </div>
     <!-- Las alertas de acciones y errores se insertan aqui para lectores de pantalla. -->
     <div id="toast-region" class="toast-region" aria-live="polite"></div>

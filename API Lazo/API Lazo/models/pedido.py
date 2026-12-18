@@ -9,6 +9,7 @@ from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from config.db import Base, utcnow
 from lib.tipos import ORM, Latitude, Longitude, Money, Strict
+from models.ruta import DeliveryRoute, DeliveryRouteSummary, order_delivery_routes
 from models.usuario import User, UserPublic
 
 
@@ -39,6 +40,9 @@ class Order(Base):
 
     customer: Mapped[User] = relationship(foreign_keys=[customer_id])
     courier: Mapped[User | None] = relationship(foreign_keys=[courier_id])
+    delivery_route: Mapped[DeliveryRoute | None] = relationship(
+        secondary=order_delivery_routes, back_populates="orders", uselist=False
+    )
     items: Mapped[list["OrderItem"]] = relationship(back_populates="order", cascade="all, delete-orphan")
 
 
@@ -86,6 +90,7 @@ class OrderOut(ORM):
     delivered_at: datetime | None
     customer: UserPublic
     courier: UserPublic | None
+    delivery_route: DeliveryRouteSummary | None = None
     items: list[OrderItemOut]
 
 
@@ -95,6 +100,7 @@ class AdminStatusIn(Strict):
 
 class AssignIn(Strict):
     courier_id: int = Field(gt=0)
+    route_id: int = Field(gt=0)
 
 
 class TrackingOut(BaseModel):

@@ -6,6 +6,7 @@ from config.db import utcnow
 from config.settings import settings
 from models.jornada import CourierShift
 from models.pedido import Order, OrderStatus
+from models.ruta import current_delivery_day, is_courier_assigned
 from models.ubicacion import CourierLocation, LocationIn
 from models.usuario import User
 from services.notificacion_service import notify
@@ -71,6 +72,11 @@ def list_orders(db: Session, courier: User, history: bool) -> list[Order]:
 
 def start_delivery(db: Session, courier: User, order_id: int) -> Order:
     order = _my_order(db, order_id, courier)
+    route = order.delivery_route
+    if not route or not is_courier_assigned(route, courier.id):
+        raise HTTPException(403, "No tienes autorización para realizar entregas en esta ruta")
+    if route.delivery_day != current_delivery_day():
+        raise HTTPException(409, f"Esta ruta se entrega los {route.delivery_day.value}")
     if not get_open_shift(db, courier.id):
         raise HTTPException(409, "Debes iniciar tu jornada")
     if not db.get(CourierLocation, courier.id):
@@ -87,6 +93,8 @@ def start_delivery(db: Session, courier: User, order_id: int) -> Order:
 
 def deliver(db: Session, courier: User, order_id: int) -> Order:
     order = _my_order(db, order_id, courier)
+    if not order.delivery_route or not is_courier_assigned(order.delivery_route, courier.id):
+        raise HTTPException(403, "No tienes autorización para realizar entregas en esta ruta")
     if order.status != OrderStatus.en_camino:
         raise HTTPException(409, "Solo se puede entregar un pedido que está 'en_camino'")
     if settings.MAX_DELIVERY_DISTANCE_M > 0:
