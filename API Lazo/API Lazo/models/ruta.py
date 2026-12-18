@@ -1,5 +1,5 @@
 import enum
-from datetime import date, datetime, timedelta, timezone
+from datetime import date, datetime, time, timedelta, timezone
 from typing import TYPE_CHECKING
 
 from pydantic import Field, field_validator
@@ -22,6 +22,13 @@ class DeliveryDay(str, enum.Enum):
     viernes = "viernes"
     sabado = "sabado"
     domingo = "domingo"
+
+
+EL_SALVADOR_TIMEZONE = timezone(timedelta(hours=-6))
+SHOP_OPEN_TIME = time(8)
+SHOP_WEEKDAY_CLOSE_TIME = time(17)
+SHOP_SATURDAY_CLOSE_TIME = time(12)
+COURIER_DEPARTURE_TIME = time(8, 30)
 
 
 delivery_route_couriers = Table(
@@ -75,6 +82,13 @@ class DeliveryRouteIn(Strict):
             raise ValueError("No se puede asignar el mismo repartidor más de una vez")
         return values
 
+    @field_validator("delivery_day")
+    @classmethod
+    def reject_sunday_deliveries(cls, value: DeliveryDay) -> DeliveryDay:
+        if value == DeliveryDay.domingo:
+            raise ValueError("No hay entregas los domingos")
+        return value
+
 
 class DeliveryRouteSummary(ORM):
     id: int
@@ -86,9 +100,12 @@ class DeliveryRouteOut(DeliveryRouteSummary):
     couriers: list[UserOut]
 
 
+def current_delivery_datetime() -> datetime:
+    return datetime.now(timezone.utc).astimezone(EL_SALVADOR_TIMEZONE)
+
+
 def current_delivery_date() -> date:
-    local_now = datetime.now(timezone.utc) + timedelta(hours=-6)
-    return local_now.date()
+    return current_delivery_datetime().date()
 
 
 def current_delivery_day() -> DeliveryDay:

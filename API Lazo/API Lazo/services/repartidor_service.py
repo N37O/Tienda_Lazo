@@ -6,7 +6,7 @@ from config.db import utcnow
 from config.settings import settings
 from models.jornada import CourierShift
 from models.pedido import Order, OrderStatus
-from models.ruta import current_delivery_date, current_delivery_day, is_courier_assigned
+from models.ruta import DeliveryDay, current_delivery_date, current_delivery_day, is_courier_assigned
 from models.ubicacion import CourierLocation, LocationIn
 from models.usuario import User
 from services.notificacion_service import notify
@@ -75,6 +75,8 @@ def start_delivery(db: Session, courier: User, order_id: int) -> Order:
     route = order.delivery_route
     if not route or not is_courier_assigned(route, courier.id):
         raise HTTPException(403, "No tienes autorización para realizar entregas en esta ruta")
+    if current_delivery_day() == DeliveryDay.domingo:
+        raise HTTPException(409, "No se realizan entregas los domingos")
     if route.delivery_day != current_delivery_day():
         raise HTTPException(409, f"Esta ruta se entrega los {route.delivery_day.value}")
     if order.requested_delivery_date and order.requested_delivery_date != current_delivery_date():
@@ -87,7 +89,7 @@ def start_delivery(db: Session, courier: User, order_id: int) -> Order:
         raise HTTPException(409, f"El pedido está en estado '{order.status.value}'; debe estar 'preparando'")
     order.status = OrderStatus.en_camino
     order.started_at = utcnow()
-    notify(db, order.customer_id, f"Tu pedido #{order.id} va en camino. Sigue al repartidor en el mapa.", order.id)
+    notify(db, order.customer_id, f"Tu pedido #{order.id} va en camino. Te avisaremos cuando sea entregado.", order.id)
     db.commit()
     broadcast_from_sync(order.id, tracking_for(db, order).model_dump(mode="json"))
     return order

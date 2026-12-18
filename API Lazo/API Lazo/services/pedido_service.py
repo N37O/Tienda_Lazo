@@ -9,7 +9,11 @@ from models.carrito import CartItem
 from models.jornada import CourierShift
 from models.pedido import CheckoutIn, DeliveryOptionsOut, Order, OrderItem, OrderStatus
 from models.producto import Product
-from models.ruta import DeliveryDay, DeliveryRoute, current_delivery_date, is_courier_assigned
+from models.ruta import (
+    COURIER_DEPARTURE_TIME, DeliveryDay, DeliveryRoute, current_delivery_datetime,
+    is_courier_assigned, SHOP_OPEN_TIME, SHOP_SATURDAY_CLOSE_TIME,
+    SHOP_WEEKDAY_CLOSE_TIME,
+)
 from models.usuario import Role, User
 from services.notificacion_service import notify, notify_admins
 from config.db import utcnow
@@ -36,13 +40,33 @@ def _delivery_started_today(db: Session, local_day: date) -> bool:
 
 
 def delivery_options(db: Session) -> DeliveryOptionsOut:
-    today = current_delivery_date()
+    local_now = current_delivery_datetime()
+    today = local_now.date()
+    local_time = local_now.timetz().replace(tzinfo=None)
+    weekday = today.weekday()
+    if weekday < 5:
+        close_time = SHOP_WEEKDAY_CLOSE_TIME
+    elif weekday == 5:
+        close_time = SHOP_SATURDAY_CLOSE_TIME
+    else:
+        close_time = None
+    orders_open = bool(
+        close_time
+        and SHOP_OPEN_TIME <= local_time < close_time
+    )
     departed = _delivery_started_today(db, today)
+    cutoff_passed = local_time >= COURIER_DEPARTURE_TIME or departed
+    next_delivery_date = today + timedelta(days=1)
+    if next_delivery_date.weekday() == 6:
+        next_delivery_date += timedelta(days=1)
     return DeliveryOptionsOut(
         today=today,
-        tomorrow=today + timedelta(days=1),
-        today_available=not departed,
-        tomorrow_delivery_fee=DELIVERY_FEE_AFTER_DEPARTURE if departed else Decimal("0.00"),
+        next_delivery_date=next_delivery_date,
+        orders_open=orders_open,
+        today_available=orders_open and not cutoff_passed,
+        next_delivery_fee=(
+            DELIVERY_FEE_AFTER_DEPARTURE if orders_open and cutoff_passed else Decimal("0.00")
+        ),
     )
 
 
@@ -84,18 +108,26 @@ def checkout(db: Session, user: User, data: CheckoutIn) -> Order:
     if not cart:
         raise HTTPException(400, "El carrito está vacío")
 
-    today = current_delivery_date()
-    tomorrow = today + timedelta(days=1)
-    requested_day = data.requested_delivery_date or today
-    if requested_day not in (today, tomorrow):
-        raise HTTPException(422, "La entrega debe solicitarse para hoy o mañana")
-    departed = _delivery_started_today(db, today)
-    if requested_day == today and departed:
+    options = delivery_options(db)
+    if not options.orders_open:
         raise HTTPException(
             409,
-            "El repartidor ya salió; no se aceptan más entregas para hoy. Selecciona mañana.",
+            "La tienda solo acepta pedidos de lunes a viernes de 8:00 a 17:00 y sábados de 8:00 a 12:00.",
         )
-    delivery_fee = DELIVERY_FEE_AFTER_DEPARTURE if requested_day == tomorrow and departed else Decimal("0.00")
+    today = options.today
+    requested_day = data.requested_delivery_date or today
+    if requested_day == today and not options.today_available:
+        raise HTTPException(
+            409,
+            "El repartidor sale a las 8:30; después de esa hora selecciona el siguiente día de entrega.",
+        )
+    if requested_day not in (today, options.next_delivery_date):
+        raise HTTPException(422, "La fecha debe ser hoy o el siguiente día disponible de entrega")
+    delivery_fee = (
+        options.next_delivery_fee
+        if requested_day == options.next_delivery_date
+        else Decimal("0.00")
+    )
     if data.expected_delivery_fee is not None and data.expected_delivery_fee != delivery_fee:
         raise HTTPException(
             409,
@@ -171,6 +203,8 @@ def assign_courier(db: Session, order_id: int, courier_id: int, route_id: int) -
     route = db.get(DeliveryRoute, route_id)
     if not route:
         raise HTTPException(404, "Ruta no encontrada")
+    if route.delivery_day == DeliveryDay.domingo:
+        raise HTTPException(409, "No se realizan entregas los domingos")
     if order.requested_delivery_date:
         requested_route_day = list(DeliveryDay)[order.requested_delivery_date.weekday()]
         if route.delivery_day != requested_route_day:

@@ -38,8 +38,12 @@ CREATE TABLE IF NOT EXISTS categories (
     id INT NOT NULL AUTO_INCREMENT,
     name VARCHAR(80) NOT NULL,
     description VARCHAR(255) NULL,
+    parent_id INT NULL,
     PRIMARY KEY (id),
-    UNIQUE KEY ix_categories_name (name)
+    UNIQUE KEY ix_categories_name (name),
+    KEY ix_categories_parent_id (parent_id),
+    CONSTRAINT fk_categories_parent
+        FOREIGN KEY (parent_id) REFERENCES categories (id) ON DELETE RESTRICT
 ) ENGINE=InnoDB;
 
 CREATE TABLE IF NOT EXISTS products (
@@ -76,6 +80,8 @@ CREATE TABLE IF NOT EXISTS orders (
     delivery_latitude DOUBLE NOT NULL,
     delivery_longitude DOUBLE NOT NULL,
     notes VARCHAR(300) NULL,
+    requested_delivery_date DATE NULL,
+    delivery_fee DECIMAL(10, 2) NOT NULL DEFAULT 0.00,
     total DECIMAL(10, 2) NOT NULL DEFAULT 0.00,
     created_at DATETIME NOT NULL,
     assigned_at DATETIME NULL,

@@ -92,3 +92,44 @@ def ensure_order_delivery_columns() -> None:
             conn.execute(text(
                 "ALTER TABLE orders ADD COLUMN delivery_fee DECIMAL(10, 2) NOT NULL DEFAULT 0.00"
             ))
+
+
+def ensure_category_parent_column() -> None:
+    """Adds the self-reference used to organize categories and subcategories."""
+    inspector = inspect(engine)
+    columns = {column["name"] for column in inspector.get_columns("categories")}
+    if "parent_id" not in columns:
+        if _is_sqlite:
+            with engine.begin() as conn:
+                conn.execute(text(
+                    "ALTER TABLE categories ADD COLUMN parent_id INTEGER NULL "
+                    "REFERENCES categories (id) ON DELETE RESTRICT"
+                ))
+        elif DB_URL.get_backend_name() == "mysql":
+            with engine.begin() as conn:
+                conn.execute(text("ALTER TABLE categories ADD COLUMN parent_id INT NULL"))
+        else:
+            raise RuntimeError("La migración de categorías solo admite MySQL o SQLite")
+
+    indexes = {index["name"] for index in inspect(engine).get_indexes("categories")}
+    if "ix_categories_parent_id" not in indexes:
+        with engine.begin() as conn:
+            if _is_sqlite:
+                conn.execute(text(
+                    "CREATE INDEX IF NOT EXISTS ix_categories_parent_id ON categories (parent_id)"
+                ))
+            else:
+                conn.execute(text(
+                    "CREATE INDEX ix_categories_parent_id ON categories (parent_id)"
+                ))
+
+    if DB_URL.get_backend_name() == "mysql":
+        foreign_keys = {
+            key["name"] for key in inspect(engine).get_foreign_keys("categories")
+        }
+        if "fk_categories_parent" not in foreign_keys:
+            with engine.begin() as conn:
+                conn.execute(text(
+                    "ALTER TABLE categories ADD CONSTRAINT fk_categories_parent "
+                    "FOREIGN KEY (parent_id) REFERENCES categories (id) ON DELETE RESTRICT"
+                ))

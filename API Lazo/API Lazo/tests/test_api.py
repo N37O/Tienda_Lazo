@@ -1,6 +1,6 @@
 import os
 import tempfile
-from datetime import timedelta
+from datetime import datetime, timedelta, timezone
 
 _db = os.path.join(tempfile.mkdtemp(), "test.db")
 os.environ["DATABASE_URL"] = f"sqlite:///{_db}"
@@ -9,6 +9,7 @@ os.environ["ADMIN_PASSWORD"] = "Admin12345"
 
 import pytest
 from fastapi.testclient import TestClient
+from starlette.websockets import WebSocketDisconnect
 
 from main import app
 
@@ -25,7 +26,18 @@ def login(client, email, password):
     return {"Authorization": f"Bearer {r.json()['access_token']}"}
 
 
-def test_full_flow(client):
+def test_full_flow(client, monkeypatch):
+    from models import ruta
+    from services import pedido_service, repartidor_service
+
+    local_now = [datetime(2026, 12, 14, 8, 29, tzinfo=timezone(timedelta(hours=-6)))]
+    monkeypatch.setattr(ruta, "current_delivery_datetime", lambda: local_now[0])
+    monkeypatch.setattr(pedido_service, "current_delivery_datetime", lambda: local_now[0])
+    monkeypatch.setattr(
+        repartidor_service,
+        "utcnow",
+        lambda: local_now[0].astimezone(timezone.utc).replace(tzinfo=None),
+    )
     admin = login(client, "admin@test.com", "Admin12345")
 
     employee_data = {
@@ -71,11 +83,23 @@ def test_full_flow(client):
 
     # catálogo
     cat = client.post("/categories", json={"name": "Lácteos"}, headers=admin).json()
+    subcat = client.post("/categories", headers=admin, json={
+        "name": "Quesos", "parent_id": cat["id"],
+    }).json()
+    assert subcat["parent_id"] == cat["id"]
+    assert client.delete(f"/categories/{cat['id']}", headers=admin).status_code == 409
+    assert client.post("/categories", headers=admin, json={
+        "name": "Queso duro", "parent_id": subcat["id"],
+    }).status_code == 422
+    assert client.get(f"/products?category_id={cat['id']}").status_code == 200
     staff_product = client.post("/products", headers=staff, json={
-        "name": "Queso fresco", "price": "2.50", "stock": 8, "category_id": cat["id"],
+        "name": "Queso fresco", "price": "2.50", "stock": 8, "category_id": subcat["id"],
     })
     assert staff_product.status_code == 201, staff_product.text
-    assert staff_product.json()["category_id"] == cat["id"]
+    assert staff_product.json()["category_id"] == subcat["id"]
+    assert staff_product.json()["id"] in [
+        item["id"] for item in client.get(f"/products?category_id={cat['id']}").json()
+    ]
     staff_product_id = staff_product.json()["id"]
     staff_update = client.patch(f"/products/{staff_product_id}", headers=staff, json={
         "name": "  Queso fresco actualizado ", "price": "3.25", "stock": 12,
@@ -112,7 +136,9 @@ def test_full_flow(client):
     options_before_departure = client.get("/orders/delivery-options", headers=cli)
     assert options_before_departure.status_code == 200
     assert options_before_departure.json()["today_available"] is True
-    assert options_before_departure.json()["tomorrow_delivery_fee"] == 0
+    assert options_before_departure.json()["orders_open"] is True
+    assert options_before_departure.json()["next_delivery_date"] == "2026-12-15"
+    assert options_before_departure.json()["next_delivery_fee"] == 0
 
     # el cliente no puede administrar
     assert client.post("/categories", json={"name": "X1"}, headers=cli).status_code == 403
@@ -132,6 +158,40 @@ def test_full_flow(client):
     # checkout con coordenadas inválidas
     addr = {"delivery_address": "Col. Escalón, calle 1", "delivery_latitude": 13.70, "delivery_longitude": -89.23}
     assert client.post("/orders", json={**addr, "delivery_latitude": 123}, headers=cli).status_code == 422
+    local_now[0] = local_now[0].replace(hour=7, minute=59)
+    closed_options = client.get("/orders/delivery-options", headers=cli).json()
+    assert closed_options["orders_open"] is False
+    assert client.post("/orders", json=addr, headers=cli).status_code == 409
+    local_now[0] = local_now[0].replace(hour=17, minute=0)
+    assert client.get("/orders/delivery-options", headers=cli).json()["orders_open"] is False
+    assert client.post("/orders", json=addr, headers=cli).status_code == 409
+    local_now[0] = local_now[0].replace(hour=8, minute=30)
+    cutoff_options = client.get("/orders/delivery-options", headers=cli).json()
+    assert cutoff_options["today_available"] is False
+    assert cutoff_options["next_delivery_fee"] == 2.0
+    assert cutoff_options["next_delivery_date"] == "2026-12-15"
+    assert client.post("/orders", json={
+        **addr, "requested_delivery_date": cutoff_options["today"],
+    }, headers=cli).status_code == 409
+    local_now[0] = local_now[0].replace(hour=8, minute=29)
+    local_now[0] = local_now[0].replace(day=18, hour=8, minute=30)
+    friday_options = client.get("/orders/delivery-options", headers=cli).json()
+    assert friday_options["next_delivery_date"] == "2026-12-19"
+    local_now[0] = local_now[0].replace(day=19, hour=11, minute=59)
+    saturday_options = client.get("/orders/delivery-options", headers=cli).json()
+    assert saturday_options["orders_open"] is True
+    assert saturday_options["next_delivery_date"] == "2026-12-21"
+    assert saturday_options["next_delivery_fee"] == 2.0
+    local_now[0] = local_now[0].replace(hour=12, minute=0)
+    assert client.get("/orders/delivery-options", headers=cli).json()["orders_open"] is False
+    local_now[0] = local_now[0].replace(day=20, hour=9, minute=0)
+    sunday_options = client.get("/orders/delivery-options", headers=cli).json()
+    assert sunday_options["orders_open"] is False
+    assert sunday_options["next_delivery_date"] == "2026-12-21"
+    assert client.post("/admin/routes", headers=admin, json={
+        "name": "Ruta domingo", "delivery_day": "domingo",
+    }).status_code == 422
+    local_now[0] = datetime(2026, 12, 14, 8, 29, tzinfo=timezone(timedelta(hours=-6)))
     order = client.post("/orders", json=addr, headers=cli)
     assert order.status_code == 201, order.text
     oid = order.json()["id"]
@@ -209,8 +269,13 @@ def test_full_flow(client):
     }).status_code == 409
     assert client.delete(f"/admin/routes/{route['id']}", headers=admin).status_code == 409
 
-    # seguimiento del cliente
-    tr = client.get(f"/orders/{oid}/tracking", headers=cli).json()
+    # la ubicación en vivo solo está disponible para operaciones
+    assert client.get(f"/orders/{oid}/tracking", headers=cli).status_code == 403
+    client_token = cli["Authorization"].split()[1]
+    with pytest.raises(WebSocketDisconnect):
+        with client.websocket_connect(f"/ws/orders/{oid}/tracking?token={client_token}") as ws:
+            ws.receive_json()
+    tr = client.get(f"/orders/{oid}/tracking", headers=admin).json()
     assert tr["status"] == "en_camino" and tr["eta_minutes"] >= 1 and tr["courier_latitude"] == 13.69
     locs = client.get("/admin/couriers/locations", headers=admin).json()
     assert len(locs) == 1 and locs[0]["active_orders"] == 1
@@ -223,11 +288,14 @@ def test_full_flow(client):
     # Una salida a reparto cierra los pedidos del mismo día, pero permite mañana con envío.
     from models.ruta import current_delivery_date
 
-    tomorrow = current_delivery_date() + timedelta(days=1)
     options_after_departure = client.get("/orders/delivery-options", headers=otro)
     assert options_after_departure.status_code == 200
     assert options_after_departure.json()["today_available"] is False
-    assert options_after_departure.json()["tomorrow_delivery_fee"] == 2.0
+    assert options_after_departure.json()["next_delivery_fee"] == 2.0
+    tomorrow = options_after_departure.json()["next_delivery_date"]
+    from datetime import date
+
+    tomorrow = date.fromisoformat(tomorrow)
     assert client.post("/cart/items", json={"product_id": prod["id"], "quantity": 1}, headers=otro).status_code == 201
     same_day_order = client.post("/orders", json={
         **addr, "requested_delivery_date": current_delivery_date().isoformat(),
@@ -279,7 +347,7 @@ def test_full_flow(client):
     assert client.post(f"/courier/orders/{oid}/deliver", headers=rep).status_code == 409
     after_delivery_options = client.get("/orders/delivery-options", headers=otro).json()
     assert after_delivery_options["today_available"] is False
-    assert after_delivery_options["tomorrow_delivery_fee"] == 2.0
+    assert after_delivery_options["next_delivery_fee"] == 2.0
     assert client.post("/courier/shift/end", headers=rep).status_code == 200
 
     # reportes y notificaciones

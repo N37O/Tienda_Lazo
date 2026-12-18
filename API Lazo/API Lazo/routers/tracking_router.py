@@ -6,7 +6,7 @@ from models.pedido import Order
 from models.usuario import Role
 from services.tracking_service import manager, tracking_for
 
-router = APIRouter(tags=["Seguimiento en tiempo real"])
+router = APIRouter(tags=["Ubicación operativa"])
 
 
 @router.websocket("/ws/orders/{order_id}/tracking")
@@ -17,7 +17,7 @@ async def order_tracking_ws(websocket: WebSocket, order_id: int, token: str):
     try:
         user = user_from_token(db, token)
         order = db.get(Order, order_id)
-        allowed = bool(user and order and (user.role == Role.admin or order.customer_id == user.id))
+        allowed = bool(user and order and user.role in {Role.admin, Role.empleado})
         initial = tracking_for(db, order).model_dump(mode="json") if allowed else None
     finally:
         db.close()

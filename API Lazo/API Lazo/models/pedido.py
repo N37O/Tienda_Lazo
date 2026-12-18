@@ -74,9 +74,10 @@ class CheckoutIn(Strict):
 
 class DeliveryOptionsOut(Strict):
     today: date
-    tomorrow: date
+    next_delivery_date: date
+    orders_open: bool
     today_available: bool
-    tomorrow_delivery_fee: Money
+    next_delivery_fee: Money
 
 
 class OrderItemOut(ORM):

@@ -2,7 +2,7 @@ from fastapi import APIRouter, Depends, Query
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from config.permissions import solo_cliente
+from config.permissions import admin_o_empleado, solo_cliente
 from config.security_Dependencia import get_current_user
 from config.session_Dependencia import get_db
 from models.pedido import CheckoutIn, DeliveryOptionsOut, Order, OrderOut, OrderStatus, TrackingOut
@@ -47,6 +47,6 @@ def cancel(order_id: int, user: User = Depends(solo_cliente), db: Session = Depe
     return pedido_service.customer_cancel(db, order_id, user)
 
 
-@router.get("/{order_id}/tracking", response_model=TrackingOut, summary="Ubicación del repartidor y ETA")
-def tracking(order_id: int, user: User = Depends(get_current_user), db: Session = Depends(get_db)):
-    return tracking_for(db, pedido_service.get_visible_order(db, order_id, user))
+@router.get("/{order_id}/tracking", response_model=TrackingOut, summary="Ubicación operativa del repartidor")
+def tracking(order_id: int, _: User = Depends(admin_o_empleado), db: Session = Depends(get_db)):
+    return tracking_for(db, pedido_service.get_order_or_404(db, order_id))

@@ -3,7 +3,10 @@ from contextlib import asynccontextmanager
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
-from config.db import Base, engine, ensure_database, ensure_employee_role, ensure_order_delivery_columns
+from config.db import (
+    Base, engine, ensure_category_parent_column, ensure_database, ensure_employee_role,
+    ensure_order_delivery_columns,
+)
 from config.settings import settings
 
 # Importar los modelos registra las tablas en Base.metadata
@@ -21,6 +24,7 @@ async def lifespan(_: FastAPI):
     Base.metadata.create_all(engine)  # en producción: usar Alembic
     ensure_employee_role()
     ensure_order_delivery_columns()
+    ensure_category_parent_column()
     seed_admin()
     yield
 
@@ -28,7 +32,7 @@ async def lifespan(_: FastAPI):
 app = FastAPI(
     title="Súper Tienda Lazo – API de pedidos en línea",
     version="1.0.0",
-    description="Pedidos, seguimiento con geolocalización en tiempo real, inventario y reportes.",
+    description="Pedidos, rutas de entrega, inventario y reportes.",
     lifespan=lifespan,
 )
 app.add_middleware(

@@ -56,7 +56,13 @@ El frontend está separado del backend y consume la API en `http://127.0.0.1:800
    ```
 4. Abre http://127.0.0.1:5500. La documentación de la API sigue disponible en http://127.0.0.1:8000/docs.
 
-La tienda incluye vistas para clientes, repartidores y administración. El mapa usa OpenStreetMap y requiere conexión a internet.
+La tienda incluye vistas para clientes, repartidores y administración. El mapa de ubicación de repartidores es solo para operaciones y requiere conexión a internet; los clientes no pueden ver la ubicación en vivo.
+
+## Horarios de pedidos
+La tienda recibe pedidos de lunes a viernes de **8:00 a 17:00** y los sábados de **8:00 a 12:00**. Los domingos permanece cerrada. La API rechaza pedidos fuera de esos horarios. Los pedidos recibidos antes de la salida de las **8:30** pueden entregarse el mismo día; después se programan para el siguiente día de entrega, con **$2.00 USD** de envío. Si el siguiente día es domingo, se usa el lunes.
+
+## Categorías
+El catálogo admite categorías principales y subcategorías de un nivel. Los productos se pueden asignar a cualquiera de ellas; al filtrar una categoría principal se incluyen sus subcategorías.
 
 ## Recuperación de contraseña
 El login incluye **¿Olvidaste tu contraseña?**. La API envía un enlace de un solo uso que vence después de `PASSWORD_RESET_MINUTES` (30 minutos por defecto). Para activar el envío, configura en `.env` `SMTP_HOST`, `SMTP_PORT`, `SMTP_USERNAME`, `SMTP_PASSWORD` y `SMTP_FROM`; para Gmail utiliza una contraseña de aplicación, no la contraseña normal de la cuenta. Configura `FRONTEND_URL` con la dirección donde se sirve `wed` y reinicia FastAPI. No compartas ni guardes credenciales SMTP en el código.
@@ -68,7 +74,7 @@ El login incluye **¿Olvidaste tu contraseña?**. La API envía un enlace de un 
 | Catálogo | `GET /categories`, `GET /products?q=&category_id=`, CRUD admin |
 | Carrito | `/cart`, `/cart/items` |
 | Pedidos | `POST /orders`, `GET /orders`, `GET /orders/{id}`, `POST /orders/{id}/cancel` |
-| Seguimiento | `GET /orders/{id}/tracking`, WS `/ws/orders/{id}/tracking?token=JWT` |
+| Ubicación operativa | `GET /orders/{id}/tracking` y WS `/ws/orders/{id}/tracking?token=JWT` (solo administración y empleados) |
 | Notificaciones | `GET /notifications`, `POST /notifications/{id}/read` |
 | Repartidor | `/courier/shift/start|end`, `/courier/location`, `/courier/orders`, `…/start|deliver` |
 | Admin | `/admin/orders`, `…/status`, `…/assign`, `/admin/routes`, `/admin/couriers`, `/admin/couriers/locations`, `/admin/employees`, `/admin/customers`, `/admin/inventory` |
@@ -77,7 +83,7 @@ El login incluye **¿Olvidaste tu contraseña?**. La API envía un enlace de un 
 Flujo: `pendiente → confirmado → preparando → en_camino → entregado` (o `cancelado`, que devuelve stock).
 
 ## Rutas de entrega
-El administrador gestiona rutas desde **Panel de control → Rutas**. Cada ruta tiene un día semanal y uno o varios repartidores. Al asignar un pedido, el administrador selecciona una ruta y un repartidor que pertenezca a ella. La API solo permite iniciar la entrega en el día configurado (hora de El Salvador, UTC−6) y conserva la ruta en el pedido; una ruta vinculada a pedidos no se puede eliminar.
+El administrador gestiona rutas desde **Panel de control → Rutas**. Cada ruta tiene un día semanal (no se permiten domingos) y uno o varios repartidores. Al asignar un pedido, el administrador selecciona una ruta y un repartidor que pertenezca a ella. La API solo permite iniciar la entrega en el día configurado (hora de El Salvador, UTC−6) y conserva la ruta en el pedido; una ruta vinculada a pedidos no se puede eliminar.
 
 La API crea las tablas de rutas al iniciar. Si se crea la base manualmente, `database.sql` incluye `delivery_routes`, `delivery_route_couriers` y `order_delivery_routes`.
 

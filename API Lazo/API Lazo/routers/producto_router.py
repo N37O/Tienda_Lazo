@@ -1,5 +1,5 @@
 from fastapi import APIRouter, Depends, HTTPException, Query
-from sqlalchemy import select
+from sqlalchemy import or_, select
 from sqlalchemy.orm import Session
 
 from config.permissions import admin_o_empleado
@@ -23,7 +23,15 @@ def list_products(
     if q:
         stmt = stmt.where(Product.name.icontains(q.strip(), autoescape=True))
     if category_id:
-        stmt = stmt.where(Product.category_id == category_id)
+        category = db.get(Category, category_id)
+        if category and category.parent_id is None:
+            subcategory_ids = select(Category.id).where(Category.parent_id == category_id)
+            stmt = stmt.where(or_(
+                Product.category_id == category_id,
+                Product.category_id.in_(subcategory_ids),
+            ))
+        else:
+            stmt = stmt.where(Product.category_id == category_id)
     if in_stock:
         stmt = stmt.where(Product.stock > 0)
     return db.scalars(stmt.order_by(Product.name).offset(skip).limit(limit)).all()
