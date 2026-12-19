@@ -33,8 +33,7 @@ a { color: inherit; }
 .topbar { height: 76px; padding: 0 max(5vw, 22px); display: flex; align-items: center; gap: 36px; background: #fff; border-bottom: 1px solid var(--line); }
 .brand { display: flex; align-items: center; gap: 11px; text-decoration: none; flex: 0 0 auto; }
 .brand-logo { width: 46px; height: 46px; flex: 0 0 auto; border: 2px solid var(--yellow); border-radius: 50%; background: #fff; object-fit: cover; }
-.brand-name { font: 800 16px "Manrope", sans-serif; letter-spacing: -.5px; line-height: 1.1; }
-.brand-name small { display: block; color: var(--muted); font: 600 10px "DM Sans", sans-serif; letter-spacing: 1.5px; text-transform: uppercase; margin-top: 4px; }
+.brand-name { display: flex; align-items: center; min-height: 46px; font: 800 16px "Manrope", sans-serif; letter-spacing: -.5px; line-height: 1.1; }
 .nav-links { display: flex; align-items: center; gap: 26px; flex: 1; }
 .nav-link, .text-button { padding: 9px 0; border: 0; background: none; color: var(--muted); font-size: 13px; font-weight: 700; }
 .nav-link.active, .nav-link:hover, .text-button:hover { color: var(--blue); }

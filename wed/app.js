@@ -148,7 +148,7 @@ async function api(path, options = {}) {
 function brand() {
   return `<a class="brand" href="#" data-action="home">
     <img class="brand-logo" src="./image/logo_tienda_lazo.jpeg" alt="">
-    <span class="brand-name">Súper Tienda Lazo<small>Fresco, fácil y cerca</small></span>
+    <span class="brand-name">Súper Tienda Lazo</span>
   </a>`;
 }
 
@@ -214,8 +214,7 @@ function renderAuth() {
       ${!register && !forgot && !resetting ? `<div class="auth-switch"><button data-action="forgot-password">¿Olvidaste tu contraseña?</button></div>` : ""}
       ${register ? `<div class="auth-switch">¿Ya tienes cuenta? <button data-action="auth-mode" data-mode="login">Inicia sesión</button></div>`
         : forgot || resetting ? `<div class="auth-switch"><button data-action="${resetting ? "cancel-password-reset" : "auth-mode"}" ${forgot ? 'data-mode="login"' : ""}>Volver al inicio de sesión</button></div>`
-          : `<div class="auth-switch">¿Primera vez por aquí? <button data-action="auth-mode" data-mode="register">Crea tu cuenta</button></div>
-            <div class="role-note">Repartidores y administración: inicia sesión con la cuenta que te proporcionó la tienda.</div>`}
+          : `<div class="auth-switch">¿Primera vez por aquí? <button data-action="auth-mode" data-mode="register">Crea tu cuenta</button></div>`}
     </section>
   </main>`;
 }
