@@ -496,7 +496,7 @@ function adminStats() {
 // Tablas de administracion para pedidos, productos, categorias, cuentas e inventario.
 function adminOrdersTable() {
   if (!state.adminOrders.length) return `<div class="empty">Todavía no hay pedidos registrados.</div>`;
-  return `<div class="table-wrap"><table><thead><tr><th>Pedido</th><th>Cliente y destino</th><th>Estado</th><th>Total</th><th>Acciones</th></tr></thead><tbody>
+  return `<div class="table-wrap"><table><thead><tr><th>Pedido</th><th>Cliente y destino</th><th>Productos solicitados</th><th>Estado</th><th>Total</th><th>Acciones</th></tr></thead><tbody>
     ${state.adminOrders.map((order) => {
       const next = order.status === "pendiente" ? ["confirmado", "cancelado"]
         : order.status === "confirmado" ? ["preparando", "cancelado"]
@@ -504,6 +504,7 @@ function adminOrdersTable() {
       const canAssign = ["confirmado", "preparando"].includes(order.status);
       return `<tr><td><strong>#${order.id}</strong><br><span class="muted">${dateTime(order.created_at)}</span></td>
         <td>${escapeHtml(order.customer?.full_name || "—")}<br><span class="muted">${escapeHtml(order.delivery_address)}</span></td>
+        <td>${orderItemsText(order) || '<span class="muted">Sin productos</span>'}${order.notes ? `<br><strong>Notas:</strong> <span class="muted">${escapeHtml(order.notes)}</span>` : ""}</td>
         <td>${statusBadge(order.status)}<br><strong>${escapeHtml(order.delivery_route?.name || "Sin ruta")}</strong><br>
           <span class="muted">${order.delivery_route ? `Entrega: ${escapeHtml(deliveryDayName(order.delivery_route.delivery_day))}` : "Sin ruta asignada"} · ${escapeHtml(order.courier?.full_name || "Sin repartidor")}</span></td>
         <td><strong>${money(order.total)}</strong></td>

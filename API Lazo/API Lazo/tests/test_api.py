@@ -201,6 +201,12 @@ def test_full_flow(client, monkeypatch):
     assert order.status_code == 201, order.text
     oid = order.json()["id"]
     assert order.json()["total"] == 5.0
+    staff_orders = client.get("/admin/orders", headers=staff).json()
+    staff_order = next(item for item in staff_orders if item["id"] == oid)
+    assert staff_order["items"] == [{
+        "product_id": prod["id"], "product_name": "Leche 1L", "unit_price": 1.25,
+        "quantity": 4, "subtotal": 5.0,
+    }]
     assert client.get("/cart", headers=cli).json()["items"] == []
     assert client.get(f"/products/{prod['id']}").json()["stock"] == 2  # stock descontado
 
