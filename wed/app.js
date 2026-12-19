@@ -382,7 +382,7 @@ function renderStore() {
 
 // Tarjetas del historial de pedidos y comprobantes.
 function orderItemsText(order) {
-  return (order.items || []).map((item) => `${item.quantity} × ${escapeHtml(item.product_name)}`).join("<br>");
+  return (order.items || []).map((item) => `<div class="order-product">${item.quantity} × ${escapeHtml(item.product_name)}</div>`).join("");
 }
 
 function receiptMarkup(order) {
@@ -504,7 +504,7 @@ function adminOrdersTable() {
       const canAssign = ["confirmado", "preparando"].includes(order.status);
       return `<tr><td><strong>#${order.id}</strong><br><span class="muted">${dateTime(order.created_at)}</span></td>
         <td>${escapeHtml(order.customer?.full_name || "—")}<br><span class="muted">${escapeHtml(order.delivery_address)}</span></td>
-        <td>${orderItemsText(order) || '<span class="muted">Sin productos</span>'}${order.notes ? `<br><strong>Notas:</strong> <span class="muted">${escapeHtml(order.notes)}</span>` : ""}</td>
+        <td><strong>El cliente pidió:</strong>${orderItemsText(order) || '<div class="muted">Sin productos</div>'}${order.notes ? `<br><strong>Notas:</strong> <span class="muted">${escapeHtml(order.notes)}</span>` : ""}</td>
         <td>${statusBadge(order.status)}<br><strong>${escapeHtml(order.delivery_route?.name || "Sin ruta")}</strong><br>
           <span class="muted">${order.delivery_route ? `Entrega: ${escapeHtml(deliveryDayName(order.delivery_route.delivery_day))}` : "Sin ruta asignada"} · ${escapeHtml(order.courier?.full_name || "Sin repartidor")}</span></td>
         <td><strong>${money(order.total)}</strong></td>

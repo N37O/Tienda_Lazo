@@ -201,6 +201,7 @@ td strong { font-size: 11px; }
 .order-top { display: flex; align-items: start; justify-content: space-between; gap: 12px; }
 .order-top h3 { margin: 0 0 4px; }
 .order-items { margin: 12px 0; color: var(--muted); font-size: 11px; line-height: 1.7; }
+.order-product { color: var(--ink); font-weight: 700; }
 .order-footer { display: flex; justify-content: space-between; align-items: center; gap: 12px; padding-top: 12px; border-top: 1px solid var(--line); }
 .tracking-map { height: 300px; margin-top: 12px; border-radius: 14px; overflow: hidden; background: #edf2fc; }
 .map-placeholder { display: grid; place-items: center; height: 100%; padding: 20px; color: var(--muted); text-align: center; font-size: 12px; }
